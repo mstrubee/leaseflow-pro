@@ -9,7 +9,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { checkOrderNumberFree } from "@/lib/ocDuplicates";
+import { checkOrderRepeated } from "@/lib/ocDuplicates";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -276,9 +276,17 @@ export const ConvertOCRequestDialog = ({
 
     setConverting(true);
     try {
-      // Una OC no puede cargarse dos veces: si el N° ya existe, no se crea nada (ni se sube el archivo).
-      // Se comprueba con el botón ya bloqueado para que un doble clic no cree dos.
-      const duplicateMessage = await checkOrderNumberFree(orderNumber);
+      // Una OC no puede repetirse con el mismo monto en un mismo local: si ya existe, no se crea nada
+      // (ni se sube el archivo). Se comprueba con el botón ya bloqueado para que un doble clic no cree dos.
+      const duplicateMessage = await checkOrderRepeated(
+        orderNumber,
+        isMultiContract && request.allocations
+          ? request.allocations.map((a) => ({
+              contractId: a.contract_id,
+              amountClp: a.amount_clp ?? Math.round((a.amount_uf ?? 0) * ufValue),
+            }))
+          : [{ contractId: request.contract_id, amountClp: request.amount_clp ?? Math.round((request.amount_uf ?? 0) * ufValue) }],
+      );
       if (duplicateMessage) {
         toast({ variant: "destructive", title: "OC ya cargada", description: duplicateMessage });
         return;

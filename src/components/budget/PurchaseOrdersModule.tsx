@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { checkOrderNumberFree, cleanOrderNumber } from "@/lib/ocDuplicates";
+import { checkOrderRepeated, cleanOrderNumber, roundClp } from "@/lib/ocDuplicates";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -746,8 +746,8 @@ export const PurchaseOrdersModule = ({
         return;
       }
 
-      // Una OC no puede cargarse dos veces: si el N° ya existe, no se crea nada.
-      const duplicateMessage = await checkOrderNumberFree(newOrder.order_number);
+      // Una OC no puede repetirse con el mismo monto en un mismo local: si ya existe, no se crea nada.
+      const duplicateMessage = await checkOrderRepeated(newOrder.order_number, [{ contractId, amountClp: amountCLP }]);
       if (duplicateMessage) {
         toast({ variant: "destructive", title: "OC ya cargada", description: duplicateMessage });
         return;
@@ -1023,9 +1023,19 @@ export const PurchaseOrdersModule = ({
         }
       }
 
-      // Si se cambió el N° de la OC, el nuevo no puede ser el de otra OC ya cargada.
-      if (cleanOrderNumber(editFormData.order_number) !== cleanOrderNumber(editOrder.order_number)) {
-        const duplicateMessage = await checkOrderNumberFree(editFormData.order_number, { excludeIds: [editOrder.id] });
+      // Si se cambió el N° o el monto, no puede quedar igual a otra fila de la misma OC en el mismo local.
+      // Las OC de una sola fila repartidas entre locales (is_multi_contract) muestran el monto de la
+      // asignación, no el de la fila, así que no se comparan aquí.
+      if (
+        !editOrder.is_multi_contract &&
+        (cleanOrderNumber(editFormData.order_number) !== cleanOrderNumber(editOrder.order_number) ||
+          roundClp(amountCLP) !== roundClp(editOrder.amount_clp))
+      ) {
+        const duplicateMessage = await checkOrderRepeated(
+          editFormData.order_number,
+          [{ contractId, amountClp: amountCLP }],
+          { excludeIds: [editOrder.id] },
+        );
         if (duplicateMessage) {
           toast({ variant: "destructive", title: "OC ya cargada", description: duplicateMessage });
           return;

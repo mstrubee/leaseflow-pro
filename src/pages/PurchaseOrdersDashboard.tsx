@@ -1241,6 +1241,10 @@ const PurchaseOrdersDashboard = () => {
       const firstOrder = ordersList[0];
       const isMulti = ordersList.length > 1;
       const distinctContracts = new Set(ordersList.map((o) => o.contract_id ?? `sin-contrato:${o.id}`)).size;
+      // Repetida = misma OC, mismo local y mismo monto. Varias líneas de montos distintos en un local son válidas.
+      const distinctLocalAmounts = new Set(
+        ordersList.map((o) => `${o.contract_id ?? `sin-contrato:${o.id}`}|${Math.round(Number(o.amount_clp) || 0)}`),
+      ).size;
       
       // Calculate totals
       const totalAmount = ordersList.reduce((sum, o) => {
@@ -1289,7 +1293,7 @@ const PurchaseOrdersDashboard = () => {
         year: firstOrder.year || yearNum,
         is_multi_contract: isMulti,
         distinct_contract_count: distinctContracts,
-        duplicate_rows: ordersList.length - distinctContracts,
+        duplicate_rows: ordersList.length - distinctLocalAmounts,
         is_imported: !!firstOrder.import_batch_id,
         has_attachment: ordersList.every((o) => !!o.attachment_url),
         orders: ordersList,
@@ -3675,7 +3679,7 @@ const PurchaseOrdersDashboard = () => {
                                     <Badge
                                       variant="destructive"
                                       className="text-[10px]"
-                                      title="Esta OC está cargada más de una vez en el mismo local, por eso su monto se ve multiplicado. Elimina la fila repetida."
+                                      title="Esta OC está cargada más de una vez en el mismo local con el mismo monto, por eso su monto se ve multiplicado. Elimina la fila repetida."
                                     >
                                       Duplicada ×{groupedOrder.duplicate_rows + 1}
                                     </Badge>

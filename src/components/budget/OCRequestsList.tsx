@@ -3,7 +3,7 @@ import * as XLSX from "xlsx";
 import { supabase } from "@/integrations/supabase/client";
 // Card component removed - not in use currently
 import { Button } from "@/components/ui/button";
-import { checkOrderNumberFree } from "@/lib/ocDuplicates";
+import { checkOrderRepeated } from "@/lib/ocDuplicates";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
@@ -324,9 +324,11 @@ export const OCRequestsList = ({
 
     setConverting(true);
     try {
-      // Una OC no puede cargarse dos veces: si el N° ya existe, no se crea nada (ni se sube el archivo).
-      // Se comprueba con el botón ya bloqueado para que un doble clic no cree dos.
-      const duplicateMessage = await checkOrderNumberFree(convertForm.order_number);
+      // Una OC no puede repetirse con el mismo monto en un mismo local: si ya existe, no se crea nada
+      // (ni se sube el archivo). Se comprueba con el botón ya bloqueado para que un doble clic no cree dos.
+      const duplicateMessage = await checkOrderRepeated(convertForm.order_number, [
+        { contractId, amountClp: selectedRequest.amount_clp },
+      ]);
       if (duplicateMessage) {
         toast({ variant: "destructive", title: "OC ya cargada", description: duplicateMessage });
         return;
