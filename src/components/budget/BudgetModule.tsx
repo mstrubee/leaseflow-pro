@@ -5,6 +5,7 @@ import { useCapexLineSelection } from "@/contexts/CapexLineSelectionContext";
 import { cn } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { checkOrderNumberFree } from "@/lib/ocDuplicates";
 import { Badge } from "@/components/ui/badge";
 import { Loader2, Lock, AlertTriangle, RefreshCw, ChevronsUpDown, ChevronsDownUp, Download, Move, X, Search, Trash2, Eye, EyeOff, Snowflake, CheckSquare, Clock } from "lucide-react";
 import * as XLSX from "xlsx";
@@ -1901,8 +1902,16 @@ export const BudgetModule = ({ contractId, serviceContractId, contractName = "",
       return;
     }
 
+
     setCreatingOC(true);
     try {
+      // Una OC no puede cargarse dos veces: si el N° ya existe, no se crea nada (ni se sube el archivo).
+      // Se comprueba con el botón ya bloqueado para que un doble clic no cree dos.
+      const duplicateMessage = await checkOrderNumberFree(ocForm.order_number);
+      if (duplicateMessage) {
+        toast({ variant: "destructive", title: "OC ya cargada", description: duplicateMessage });
+        return;
+      }
       let amountClp = 0;
 
       if (ocForm.currency === "CLP" && ufValue > 0) {

@@ -1318,6 +1318,15 @@ export default function BulkOCImport() {
                             {g.isMultiContract && (
                               <Badge variant="outline" className="ml-1 text-xs">{g.allocations.length} locales</Badge>
                             )}
+                            {g.repeatedRows.length > 0 && (
+                              <p
+                                className="mt-1 text-[10px] font-normal text-amber-700"
+                                title="Una OC no puede cargarse dos veces: las filas idénticas se cuentan una sola vez."
+                              >
+                                ⚠ {g.repeatedRows.length === 1 ? "Fila idéntica repetida" : `${g.repeatedRows.length} filas idénticas repetidas`} en el Excel
+                                (fila{g.repeatedRows.length === 1 ? "" : "s"} {g.repeatedRows.join(", ")}): se contó una sola vez.
+                              </p>
+                            )}
                           </TableCell>
 
                           {/* Local(es) — clickeable cuando hay pendiente */}

@@ -9,6 +9,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { checkOrderNumberFree } from "@/lib/ocDuplicates";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -260,6 +261,7 @@ export const ConvertOCRequestDialog = ({
       toast({ variant: "destructive", title: "Espera un momento", description: "Aún se están cargando los CEBE del local." });
       return;
     }
+
     if (useDist && !dist.check.valid) {
       toast({ variant: "destructive", title: "Distribución por CEBE inválida", description: dist.check.errors[0] });
       return;
@@ -274,6 +276,13 @@ export const ConvertOCRequestDialog = ({
 
     setConverting(true);
     try {
+      // Una OC no puede cargarse dos veces: si el N° ya existe, no se crea nada (ni se sube el archivo).
+      // Se comprueba con el botón ya bloqueado para que un doble clic no cree dos.
+      const duplicateMessage = await checkOrderNumberFree(orderNumber);
+      if (duplicateMessage) {
+        toast({ variant: "destructive", title: "OC ya cargada", description: duplicateMessage });
+        return;
+      }
       // Determine which contracts will receive the OC
       const contractIds = isMultiContract && request.allocations 
         ? request.allocations.map(a => a.contract_id)

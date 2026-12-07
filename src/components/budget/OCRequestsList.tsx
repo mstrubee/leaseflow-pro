@@ -3,6 +3,7 @@ import * as XLSX from "xlsx";
 import { supabase } from "@/integrations/supabase/client";
 // Card component removed - not in use currently
 import { Button } from "@/components/ui/button";
+import { checkOrderNumberFree } from "@/lib/ocDuplicates";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
@@ -311,6 +312,7 @@ export const OCRequestsList = ({
       return;
     }
 
+
     if (convCebesLoading) {
       toast({ variant: "destructive", title: "Espera un momento", description: "Aún se están cargando los CEBE del local." });
       return;
@@ -322,6 +324,13 @@ export const OCRequestsList = ({
 
     setConverting(true);
     try {
+      // Una OC no puede cargarse dos veces: si el N° ya existe, no se crea nada (ni se sube el archivo).
+      // Se comprueba con el botón ya bloqueado para que un doble clic no cree dos.
+      const duplicateMessage = await checkOrderNumberFree(convertForm.order_number);
+      if (duplicateMessage) {
+        toast({ variant: "destructive", title: "OC ya cargada", description: duplicateMessage });
+        return;
+      }
       // Sube primero el PDF (Storage + carpeta de OC del contrato). Si falla, no se crea la OC.
       const uploadResult = await uploadFileToMultipleContracts(ocFile, [contractId], convertForm.order_number.trim());
       if (!uploadResult.primaryUrl) {

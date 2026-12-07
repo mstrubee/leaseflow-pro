@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { checkOrderNumberFree, cleanOrderNumber } from "@/lib/ocDuplicates";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -745,6 +746,13 @@ export const PurchaseOrdersModule = ({
         return;
       }
 
+      // Una OC no puede cargarse dos veces: si el N° ya existe, no se crea nada.
+      const duplicateMessage = await checkOrderNumberFree(newOrder.order_number);
+      if (duplicateMessage) {
+        toast({ variant: "destructive", title: "OC ya cargada", description: duplicateMessage });
+        return;
+      }
+
       // Find budget for selected type and year
       const budget = budgets.find(b => b.budget_type === newOrder.budget_type);
       const selectedLines = budgetLines.filter(l => newOrder.budget_line_ids.includes(l.id));
@@ -1011,6 +1019,15 @@ export const PurchaseOrdersModule = ({
         
         if (amountUF > totalAvailable) {
           setBudgetWarning(`OC supera el Presupuesto disponible. Disponible total: ${formatUF(totalAvailable)}`);
+          return;
+        }
+      }
+
+      // Si se cambió el N° de la OC, el nuevo no puede ser el de otra OC ya cargada.
+      if (cleanOrderNumber(editFormData.order_number) !== cleanOrderNumber(editOrder.order_number)) {
+        const duplicateMessage = await checkOrderNumberFree(editFormData.order_number, { excludeIds: [editOrder.id] });
+        if (duplicateMessage) {
+          toast({ variant: "destructive", title: "OC ya cargada", description: duplicateMessage });
           return;
         }
       }

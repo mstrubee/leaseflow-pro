@@ -299,6 +299,10 @@ interface GroupedOrder {
   status: string;
   year: number;
   is_multi_contract: boolean;
+  /** Locales (contratos) DISTINTOS de la OC. "Multilocal" es ≥ 2; no es lo mismo que tener varias filas. */
+  distinct_contract_count: number;
+  /** Filas sobrantes: más de una fila de la misma OC en el MISMO local = OC cargada dos veces. */
+  duplicate_rows: number;
   is_imported: boolean;
   /** true solo si TODAS las filas del grupo tienen PDF adjunto — en una OC
    *  multi-contrato, si falta en cualquiera, se considera incompleta. */
@@ -1236,6 +1240,7 @@ const PurchaseOrdersDashboard = () => {
     orderNumberMap.forEach((ordersList, orderNumber) => {
       const firstOrder = ordersList[0];
       const isMulti = ordersList.length > 1;
+      const distinctContracts = new Set(ordersList.map((o) => o.contract_id ?? `sin-contrato:${o.id}`)).size;
       
       // Calculate totals
       const totalAmount = ordersList.reduce((sum, o) => {
@@ -1283,6 +1288,8 @@ const PurchaseOrdersDashboard = () => {
         status,
         year: firstOrder.year || yearNum,
         is_multi_contract: isMulti,
+        distinct_contract_count: distinctContracts,
+        duplicate_rows: ordersList.length - distinctContracts,
         is_imported: !!firstOrder.import_batch_id,
         has_attachment: ordersList.every((o) => !!o.attachment_url),
         orders: ordersList,
@@ -3658,10 +3665,19 @@ const PurchaseOrdersDashboard = () => {
                                     <FileX className="h-4 w-4 text-destructive" />
                                   )}
                                   {groupedOrder.order_number}
-                                  {groupedOrder.is_multi_contract && (
+                                  {groupedOrder.distinct_contract_count > 1 && (
                                     <Badge variant="outline" className="text-[10px] gap-1">
                                       <Layers className="h-3 w-3" />
-                                      {groupedOrder.contracts.length} Locales
+                                      {groupedOrder.distinct_contract_count} Locales
+                                    </Badge>
+                                  )}
+                                  {groupedOrder.duplicate_rows > 0 && (
+                                    <Badge
+                                      variant="destructive"
+                                      className="text-[10px]"
+                                      title="Esta OC está cargada más de una vez en el mismo local, por eso su monto se ve multiplicado. Elimina la fila repetida."
+                                    >
+                                      Duplicada ×{groupedOrder.duplicate_rows + 1}
                                     </Badge>
                                   )}
                                 </div>

@@ -66,6 +66,11 @@ export interface GroupedOC {
   duplicateResolution: DuplicateResolution;
   /** Monto de la OC ya existente, para comparar contra totalAmountClp. */
   existingAmountClp: number | null;
+  /**
+   * N° de fila (Excel) de las filas IDÉNTICAS a otra de la misma OC que se contaron una sola vez
+   * (misma OC, local, fecha, texto, monto y proveedor). Vacío si no había repetidas.
+   */
+  repeatedRows: number[];
 }
 
 export interface ParseSheetResult {
@@ -295,21 +300,44 @@ function mergeStatus(a: OCRowStatus, b: OCRowStatus): OCRowStatus {
 
 export function groupByOrderNumber(parsedRows: ParsedOCRow[]): GroupedOC[] {
   const map = new Map<string, GroupedOC>();
+  // Una OC no puede cargarse dos veces: una fila idéntica a otra de la misma OC (mismo local, fecha, texto,
+  // monto y proveedor) es la misma línea repetida en el archivo; se cuenta una sola vez y se avisa.
+  const seenRows = new Set<string>();
+
+  // "Mismo local": por contrato; si aún no se identifica, por su código Centro.
+  const localKey = (r: { contractId: string | null; centro: string }) => r.contractId ?? `centro:${centroKey(r.centro)}`;
 
   for (const row of parsedRows) {
     const existing = map.get(row.orderNumber);
+    const rowKey = [
+      row.orderNumber, localKey(row), row.orderDate, row.description.trim().toLowerCase(),
+      row.amountClp, row.proveedorRaw.trim().toLowerCase(),
+    ].join("|");
     if (existing) {
-      existing.allocations.push({
-        contractId:   row.contractId,
-        contractName: row.contractName,
-        amountClp:    row.amountClp,
-        rawCentro:    row.centro,
-        pendingLocal: !row.contractId,
-      });
+      if (seenRows.has(rowKey)) {
+        existing.repeatedRows.push(row.rowIndex);
+        continue;
+      }
+      seenRows.add(rowKey);
+      const sameLocal = existing.allocations.find((a) => localKey({ contractId: a.contractId, centro: a.rawCentro }) === localKey(row));
+      if (sameLocal) {
+        // Varias filas de la MISMA OC en el MISMO local son un solo local con la suma de sus montos
+        // (no "multilocal").
+        sameLocal.amountClp += row.amountClp;
+      } else {
+        existing.allocations.push({
+          contractId:   row.contractId,
+          contractName: row.contractName,
+          amountClp:    row.amountClp,
+          rawCentro:    row.centro,
+          pendingLocal: !row.contractId,
+        });
+      }
       existing.totalAmountClp += row.amountClp;
-      existing.isMultiContract = true;
+      existing.isMultiContract = existing.allocations.length > 1;
       existing.status = mergeStatus(existing.status, row.status);
     } else {
+      seenRows.add(rowKey);
       map.set(row.orderNumber, {
         orderNumber:    row.orderNumber,
         orderDate:      row.orderDate,
@@ -332,6 +360,7 @@ export function groupByOrderNumber(parsedRows: ParsedOCRow[]): GroupedOC[] {
         existingId:          null,
         duplicateResolution: null,
         existingAmountClp:   null,
+        repeatedRows:        [],
       });
     }
   }
