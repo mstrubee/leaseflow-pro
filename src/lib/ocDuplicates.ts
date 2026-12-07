@@ -53,6 +53,21 @@ export async function checkOrderNumberFree(
   return found.length > 0 ? duplicateOrderMessage(orderNumber) : null;
 }
 
+/**
+ * ¿Ya hay una OC ACTIVA con este número en este local (contrato)? Se usa al restaurar una OC eliminada:
+ * otras filas del mismo número en OTROS locales son normales (OC multilocal). Devuelve un mensaje si el
+ * número ya está en el local (o no se pudo comprobar), o null si se puede restaurar.
+ */
+export async function checkOrderInLocalFree(
+  orderNumber: string,
+  contractId: string,
+  opts: { excludeIds?: string[] } = {},
+): Promise<string | null> {
+  const found = await findActiveOrdersByNumber(orderNumber, opts);
+  if (found === null) return "No se pudo verificar si la OC ya existe. Intenta de nuevo para no duplicarla.";
+  return found.some((o) => o.contract_id === contractId) ? duplicateOrderMessage(orderNumber) : null;
+}
+
 /** Traduce el error del índice único de la base (23505) a un mensaje claro; null si es otro error. */
 export function duplicateOrderErrorFrom(error: { code?: string; message?: string } | null | undefined, orderNumber: string): string | null {
   if (!error) return null;
