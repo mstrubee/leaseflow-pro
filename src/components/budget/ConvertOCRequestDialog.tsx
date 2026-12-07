@@ -441,14 +441,23 @@ export const ConvertOCRequestDialog = ({
       }
 
       // Update the request status to converted
-      const { error: updateError } = await supabase
+      // `.select("id")` es necesario: si RLS filtra la fila, Supabase no devuelve error,
+      // solo 0 filas. Sin esta comprobación la solicitud quedaba "pendiente" mientras se
+      // mostraba "Solicitud convertida".
+      const { data: updatedRows, error: updateError } = await supabase
         .from("oc_requests")
         .update({
           status: "converted",
         })
-        .eq("id", request.id);
+        .eq("id", request.id)
+        .select("id");
 
       if (updateError) throw updateError;
+      if (!updatedRows || updatedRows.length === 0) {
+        throw new Error(
+          `La OC ${orderNumber} se creó, pero no tienes permiso para marcar la solicitud como convertida. Avísale al administrador.`
+        );
+      }
 
       toast({
         title: "Solicitud convertida",
