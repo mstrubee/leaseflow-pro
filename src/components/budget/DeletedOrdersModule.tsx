@@ -9,6 +9,7 @@ import { Loader2, Trash2, RotateCcw, ChevronDown, ChevronRight, FileText, Receip
 import { useToast } from "@/hooks/use-toast";
 import { useBudgetContext } from "./BudgetContext";
 import { useAuth } from "@/hooks/useAuth";
+import { checkOrderInLocalFree, duplicateOrderErrorFrom } from "@/lib/ocDuplicates";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
@@ -127,6 +128,14 @@ export const DeletedOrdersModule = ({ contractId, selectedYear, refreshKey, onRe
     if (!restoreOrder) return;
 
     try {
+      // No se puede restaurar una OC si ese N° ya está cargado (activo) en este mismo local.
+      const duplicateMessage = await checkOrderInLocalFree(restoreOrder.order_number, contractId, { excludeIds: [restoreOrder.id] });
+      if (duplicateMessage) {
+        toast({ variant: "destructive", title: "No se puede restaurar", description: duplicateMessage });
+        setRestoreOrder(null);
+        return;
+      }
+
       // Restore all credit notes for this order
       const { error: creditNoteError } = await supabase
         .from("credit_notes")
@@ -156,7 +165,7 @@ export const DeletedOrdersModule = ({ contractId, selectedYear, refreshKey, onRe
       await loadDeletedItems();
       onRefresh?.();
     } catch (error: any) {
-      toast({ variant: "destructive", title: "Error al restaurar", description: error.message });
+      toast({ variant: "destructive", title: "Error al restaurar", description: duplicateOrderErrorFrom(error, restoreOrder.order_number) ?? error.message });
     }
   };
 
