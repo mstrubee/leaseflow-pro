@@ -72,6 +72,9 @@ export const PERMISSION_TREE: TreeNode[] = [
     ],
   },
   { id: "purchase_orders", label: "Órdenes de Compra", resource: "purchase_orders" },
+  // Ítem propio (no hijo de purchase_orders): al marcar el grupo "Órdenes de Compra" no debe
+  // activarse solo. Se asigna en Admin > Roles (p. ej. "Equipo Desarrollo") y se propaga a sus usuarios.
+  { id: "opex_edit_amounts", label: "Editar montos OC OPEX", resource: "opex_edit_amounts" },
   { id: "capex", label: "CAPEX", resource: "capex" },
   { id: "opex", label: "OPEX", resource: "opex" },
   { id: "suppliers", label: "Proveedores", resource: "suppliers" },

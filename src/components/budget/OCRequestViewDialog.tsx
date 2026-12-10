@@ -1045,14 +1045,20 @@ export const OCRequestViewDialog = ({
 
     let ok = false;
     try {
-      const { error } = await supabase
+      const { data: updatedRows, error } = await supabase
         .from("oc_requests")
         .update({
           amount_clp: Math.round(newClp),
           amount_uf: Math.round(newUf * 10000) / 10000,
         })
-        .eq("id", request.id);
+        .eq("id", request.id)
+        .select("id");
       if (error) throw error;
+      // RLS no devuelve error cuando bloquea un UPDATE: afecta 0 filas. Sin este chequeo se
+      // mostraba "Monto actualizado" aunque no se hubiera guardado nada.
+      if (!updatedRows || updatedRows.length === 0) {
+        throw new Error("No se pudo actualizar el monto: no tiene permisos para editar esta solicitud.");
+      }
       // Local mixto: la distribución por CEBE se re-ajusta al nuevo monto (mismas proporciones).
       try {
         await rescaleStoredDistribution({ kind: "request", contractId: request.contract_id, id: request.id }, Math.round(newClp));
