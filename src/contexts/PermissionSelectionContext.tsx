@@ -12,7 +12,7 @@ interface PendingUserData {
   email: string;
   password: string;
   name: string;
-  role: "admin" | "operador_terreno" | "user";
+  role: "admin" | "operador_terreno" | "user" | "equipo_desarrollo";
   userId?: string; // For editing existing users
 }
 

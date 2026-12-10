@@ -44,7 +44,7 @@ interface Profile {
 
 interface UserRole {
   user_id: string;
-  role: "admin" | "user" | "operador_terreno";
+  role: "admin" | "user" | "operador_terreno" | "equipo_desarrollo";
 }
 
 interface UserPermission {
@@ -186,7 +186,7 @@ interface Profile {
 
 interface UserRole {
   user_id: string;
-  role: "admin" | "user" | "operador_terreno";
+  role: "admin" | "user" | "operador_terreno" | "equipo_desarrollo";
 }
 
 interface UserPermission {
@@ -259,7 +259,7 @@ const AdminPanel = () => {
   const [newUserPassword, setNewUserPassword] = useState("");
   const [newUserName, setNewUserName] = useState("");
   const [newUserCargo, setNewUserCargo] = useState("");
-  const [newUserRole, setNewUserRole] = useState<"admin" | "user" | "operador_terreno">("user");
+  const [newUserRole, setNewUserRole] = useState<"admin" | "user" | "operador_terreno" | "equipo_desarrollo">("user");
   const [newUserPermissions, setNewUserPermissions] = useState<Record<string, "view" | "edit" | "none">>({});
   const [newUserSupplierIds, setNewUserSupplierIds] = useState<string[]>([]);
   const [newSupplierSearch, setNewSupplierSearch] = useState("");
@@ -292,7 +292,7 @@ const AdminPanel = () => {
   const [editUserName, setEditUserName] = useState("");
   const [editUserCargo, setEditUserCargo] = useState("");
   const [editUserPassword, setEditUserPassword] = useState("");
-  const [editUserRole, setEditUserRole] = useState<"admin" | "user" | "operador_terreno">("user");
+  const [editUserRole, setEditUserRole] = useState<"admin" | "user" | "operador_terreno" | "equipo_desarrollo">("user");
   const [editUserPermissions, setEditUserPermissions] = useState<Record<string, "view" | "edit" | "none">>({});
   const [editUserSupplierIds, setEditUserSupplierIds] = useState<string[]>([]);
   const [updatingUser, setUpdatingUser] = useState(false);
@@ -581,7 +581,7 @@ const AdminPanel = () => {
     setEditUserName(profile.full_name || "");
     setEditUserCargo(profile.cargo || "");
     setEditUserPassword("");
-    setEditUserRole(getUserRole(profile.id) as "admin" | "user" | "operador_terreno");
+    setEditUserRole(getUserRole(profile.id) as "admin" | "user" | "operador_terreno" | "equipo_desarrollo");
     // Load existing permissions
     const userPerms = getUserPermissions(profile.id);
     const permsMap: Record<string, "view" | "edit" | "none"> = {};
@@ -952,12 +952,13 @@ const AdminPanel = () => {
                   </div>
                   <div className="space-y-2">
                     <Label>Rol</Label>
-                    <Select value={newUserRole} onValueChange={(v) => setNewUserRole(v as "admin" | "user" | "operador_terreno")}>
+                    <Select value={newUserRole} onValueChange={(v) => setNewUserRole(v as "admin" | "user" | "operador_terreno" | "equipo_desarrollo")}>
                       <SelectTrigger>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="user">Usuario</SelectItem>
+                        <SelectItem value="equipo_desarrollo">Equipo Desarrollo</SelectItem>
                         <SelectItem value="operador_terreno">Operador de Terreno</SelectItem>
                         <SelectItem value="admin">Administrador</SelectItem>
                       </SelectContent>
@@ -1009,7 +1010,7 @@ const AdminPanel = () => {
                     </div>
                   )}
 
-                  {(newUserRole === "user" || newUserRole === "operador_terreno") && (
+                  {(newUserRole === "user" || newUserRole === "operador_terreno" || newUserRole === "equipo_desarrollo") && (
                     <div className="space-y-3">
                       <div className="flex items-center justify-between">
                         <Label>Permisos por Sección</Label>
@@ -1157,6 +1158,7 @@ const AdminPanel = () => {
                         const roleStyles: Record<string, { bg: string; label: string }> = {
                           admin: { bg: "bg-primary/20 text-primary", label: "Administrador" },
                           operador_terreno: { bg: "bg-orange-100 text-orange-700", label: "Operador de Terreno" },
+                          equipo_desarrollo: { bg: "bg-sky-100 text-sky-700", label: "Equipo Desarrollo" },
                           user: { bg: "bg-muted text-muted-foreground", label: "Usuario" },
                         };
                         const { bg, label } = roleStyles[role] ?? roleStyles.user;
@@ -1551,12 +1553,13 @@ const AdminPanel = () => {
               {editingUserProfile?.id !== user?.id && (
                 <div className="space-y-2">
                   <Label>Rol</Label>
-                  <Select value={editUserRole} onValueChange={(v) => setEditUserRole(v as "admin" | "user" | "operador_terreno")}>
+                  <Select value={editUserRole} onValueChange={(v) => setEditUserRole(v as "admin" | "user" | "operador_terreno" | "equipo_desarrollo")}>
                     <SelectTrigger>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="user">Usuario</SelectItem>
+                      <SelectItem value="equipo_desarrollo">Equipo Desarrollo</SelectItem>
                       <SelectItem value="operador_terreno">Operador de Terreno</SelectItem>
                       <SelectItem value="admin">Administrador</SelectItem>
                     </SelectContent>
@@ -1606,7 +1609,7 @@ const AdminPanel = () => {
                 </div>
               )}
 
-              {(editUserRole === "user" || editUserRole === "operador_terreno") && editingUserProfile && (
+              {(editUserRole === "user" || editUserRole === "operador_terreno" || editUserRole === "equipo_desarrollo") && editingUserProfile && (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <Label>Permisos por Sección</Label>

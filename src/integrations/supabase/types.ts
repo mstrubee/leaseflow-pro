@@ -6543,7 +6543,7 @@ export type Database = {
         | "permit"
         | "certificate"
         | "other"
-      app_role: "admin" | "user" | "operador_terreno"
+      app_role: "admin" | "user" | "operador_terreno" | "equipo_desarrollo"
       budget_classification: "CAPEX" | "OPEX"
       contract_status: "en_negociacion" | "firmado" | "vencido"
       document_type:
@@ -6702,7 +6702,7 @@ export const Constants = {
         "certificate",
         "other",
       ],
-      app_role: ["admin", "user", "operador_terreno"],
+      app_role: ["admin", "user", "operador_terreno", "equipo_desarrollo"],
       budget_classification: ["CAPEX", "OPEX"],
       contract_status: ["en_negociacion", "firmado", "vencido"],
       document_type: [

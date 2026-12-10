@@ -529,14 +529,28 @@ export const OCRequestViewDialog = ({
     const newUf = newClp / effectiveUf;
 
     try {
-      const { error } = await supabase
+      // .select("id") para saber cuántas filas se actualizaron: cuando RLS bloquea el
+      // UPDATE, Supabase NO devuelve error, solo 0 filas (antes se mostraba éxito igual).
+      const { data: updatedRows, error } = await supabase
         .from("oc_requests")
         .update({
           amount_clp: Math.round(newClp),
           amount_uf: Math.round(newUf * 10000) / 10000,
         })
-        .eq("id", request.id);
+        .eq("id", request.id)
+        .select("id");
       if (error) throw error;
+      if (!updatedRows || updatedRows.length === 0) {
+        setEditingTotalAmount(false);
+        setEditingTotalValue("");
+        toast({
+          variant: "destructive",
+          title: "No tienes permiso para editar este monto",
+          description:
+            "Pueden hacerlo administradores, el equipo de desarrollo (solicitudes OPEX pendientes) y quien creó la solicitud.",
+        });
+        return;
+      }
       toast({ title: "Monto actualizado" });
       setEditingTotalAmount(false);
       setEditingTotalValue("");
