@@ -6,6 +6,7 @@ import { defaultAdminConfig } from "./model";
 import { fmtMM, fmtPct } from "./format";
 import { buildResumenEjecutivoRows, buildPnlRows } from "./reportRows";
 import { addNegocioCompletoSheet } from "./exportFullTermSheet";
+import { writeCanonGastosOcupacionFormulas } from "./excelFormulas";
 import bcTemplateUrl from "@/assets/bc_template.xlsx?url";
 import { getLogoUrls } from "@/hooks/useAppLogos";
 import { companyKeyFromNames } from "@/lib/companyLogo";
@@ -351,12 +352,7 @@ export async function exportBusinessCaseExcel(inputs: BCInputs, r: BCResult, con
   cols.forEach((c) => { res.getCell(`${c}15`).value = -((inputs.otrosCostosDir || 0) / 100); });
   cols.forEach((c) => { res.getCell(`${c}16`).value = -((inputs.costosVar || 0) / 100); });
   cols.forEach((c) => { res.getCell(`${c}30`).value = -((inputs.tecPct || 0) / 100); }); // Tecnología %
-  // Ocupación: monto fijo (no % de ventas) → se inyectan los valores de la app en E21..I21
-  // y la fila 31 queda como el % efectivo informativo (ocupación ÷ ingresos del año).
-  (["E", "F", "G", "H", "I"] as const).forEach((col, i) => {
-    res.getCell(`${col}21`).value = +(r.ocupacion[i + 1] ?? 0).toFixed(4);
-    res.getCell(`${cols[i]}31`).value = r.ingresos[i + 1] ? +(r.ocupacion[i + 1] / r.ingresos[i + 1]).toFixed(6) : 0;
-  });
+  // Ocupación (fila 21): fórmula viva → ver writeCanonGastosOcupacionFormulas más abajo.
   cols.forEach((c) => { res.getCell(`${c}38`).value = (inputs.taxRate || 0) / 100; });    // Impuesto %
 
   // ── Personal ────────────────────────────────────────────────────────────────
@@ -381,21 +377,13 @@ export async function exportBusinessCaseExcel(inputs: BCInputs, r: BCResult, con
     } as ExcelJS.CellFormulaValue;
   });
 
-  // ── Canon y gasto común, años 1..5: inyectamos los valores de la app ───────
-  // Siguen el calendario de RENTA (inicio + gracia), que puede ser distinto al
-  // de apertura, y respetan los tramos de arriendo escalonado del contrato
-  // (resolveCanonTiers) y la UF promedio de cada año. Las fórmulas de la
-  // plantilla (filas 22/23) usaban la UF de otro año, meses propios (B21/A17)
-  // y escalones fijos (+1.05 / +1.1 UF) que no dependen del contrato.
-  // Ya vienen en MM CLP y negativos (r.*[0] = año 0 = 0).
-  // La plantilla no tiene fila de Fondo de Promoción (la app lo suma a los
-  // GAVs): se agrupa con Gasto Común para que GAVs/EBITDA cuadren con la app.
-  const hayFondoProm = r.fondoPromocion.some((x) => Math.abs(x) > 0);
-  if (hayFondoProm) res.getCell("C23").value = "Gasto común + Fondo Promoción";
-  (["E", "F", "G", "H", "I"] as const).forEach((col, i) => {
-    res.getCell(`${col}22`).value = +(r.canonArr[i + 1] ?? 0).toFixed(4);
-    res.getCell(`${col}23`).value = +((r.gastoComun[i + 1] ?? 0) + (r.fondoPromocion[i + 1] ?? 0)).toFixed(4);
-  });
+  // ── Ocupación, Canon y Gasto común + Fondo Promoción (filas 21, 22, 23) ─────
+  // Antes se pegaban como VALORES calculados por la app; ahora son FÓRMULAS que
+  // leen el bloque de cálculo de la hoja Supuestos (filas 6-15), con la misma
+  // lógica que computeBC: calendario de RENTA (inicio + gracia), tramos de
+  // arriendo escalonado (resolveCanonTiers) y UF promedio de cada año. Ver
+  // excelFormulas.ts para el detalle y qué queda como dato de entrada.
+  writeCanonGastosOcupacionFormulas(sup, res, inputs, r);
 
   // Gastos Generales: la plantilla usaba -0.8 MM/mes fijo; la app lo calcula
   // como % de ingresos (gralPct).
