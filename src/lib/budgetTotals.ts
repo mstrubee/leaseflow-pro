@@ -157,3 +157,28 @@ export async function loadBudgetLineAmountsClp(lineIds: string[], ufValue: numbe
   });
   return out;
 }
+
+/**
+ * Monto en vivo (UF) de cada línea hoja de los presupuestos dados, igual al que muestra el
+ * "Control de Presupuesto". El `amount_uf` guardado puede estar en 0 u obsoleto en líneas "%" o
+ * con precio de plantilla. Las líneas madre no se incluyen: su monto es la suma de sus hijas.
+ */
+export async function loadLeafLineLiveAmountsUf(budgetIds: string[], ufValue: number): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  if (budgetIds.length === 0 || !(ufValue > 0)) return out;
+
+  const { all, templatePricesMap } = await loadBudgetLinesWithTemplatePrices(budgetIds);
+  const byId = new Map<string, BudgetLine>();
+  const walk = (nodes: BudgetLine[]) =>
+    nodes.forEach((n) => {
+      byId.set(n.id, n);
+      if (n.children?.length) walk(n.children);
+    });
+  walk(buildBudgetTree(all));
+
+  byId.forEach((node, id) => {
+    if (node.children?.length) return;
+    out.set(id, calculateLineLiveAmount(node, byId, templatePricesMap, ufValue));
+  });
+  return out;
+}
