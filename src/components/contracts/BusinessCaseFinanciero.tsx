@@ -19,6 +19,7 @@ import {
   ResponsiveContainer, BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
   XAxis, YAxis, Tooltip as RTooltip, Legend, CartesianGrid,
 } from "recharts";
+import { BreakEvenCard } from "@/components/contracts/BreakEvenCard";
 import { useBusinessCaseV2 } from "@/hooks/useBusinessCaseV2";
 import type { BCSeed, BCInputs, BCEscalation, FormatoLocal } from "@/lib/businessCase/model";
 import { FORMATOS_LOCAL, FORMATO_PRESETS, OCUPACION_TARGET_MM, averageCanonUfM2 } from "@/lib/businessCase/model";
@@ -574,6 +575,8 @@ export function BusinessCaseFinanciero({ open, onOpenChange, contractId, contrac
 
             {/* ───────── SUPUESTOS ───────── */}
             <TabsContent value="supuestos" className="space-y-4">
+              <BreakEvenCard inputs={inputs} result={result} />
+
               <Card
                 title="Contrato"
                 action={!ro && (
