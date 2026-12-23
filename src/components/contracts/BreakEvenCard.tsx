@@ -36,6 +36,10 @@ export function BreakEvenCard({ inputs, result }: { inputs: BCInputs; result: BC
               ))}
             </tr>
             <tr>
+              <td className={labelCls} title="Personal, ocupación, canon, fondo de promoción y gasto común">Costos fijos (MM/año)</td>
+              {breakEven.years.map((y) => <td key={y.year} className={cellCls}>${fmtMM(y.costosFijos)}</td>)}
+            </tr>
+            <tr>
               <td className={labelCls} title="Cuánto puede caer la venta proyectada antes de que el EBITDA sea 0. Negativo: falta venta para llegar al break even.">
                 Holgura sobre la venta
               </td>
@@ -44,10 +48,6 @@ export function BreakEvenCard({ inputs, result }: { inputs: BCInputs; result: BC
                   {y.holgura !== null ? fmtPct(y.holgura) : "—"}
                 </td>
               ))}
-            </tr>
-            <tr>
-              <td className={labelCls} title="Personal, ocupación, canon, fondo de promoción y gasto común">Costos fijos (MM/año)</td>
-              {breakEven.years.map((y) => <td key={y.year} className={cellCls}>${fmtMM(y.costosFijos)}</td>)}
             </tr>
           </tbody>
         </table>
