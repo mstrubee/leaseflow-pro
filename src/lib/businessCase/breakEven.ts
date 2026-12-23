@@ -1,23 +1,27 @@
 import type { BCInputs, BCResult } from "./model";
 
 // ============================================================
-// Break even operacional del Business Case: venta con la que el EBITDA del año
-// es exactamente 0. Se deriva de lo que ya calcula computeBC (no se guarda ni
-// participa de TIR/VAN).
+// Break even operacional MENSUAL del Business Case: venta de un mes normal de
+// operación con la que el EBITDA de ese mes es 0. Se deriva de lo que ya calcula
+// computeBC (no se guarda ni participa de TIR/VAN).
 //
 //   Margen variable % = margen directo − otros costos dir. − costos variables
 //                       − gastos generales − tecnología   (todo lo que es % de la venta)
-//   Costos fijos      = personal + publicidad + ocupación + canon + fondo promoción + gasto común
-//   Break even        = costos fijos ÷ margen variable %  (÷ meses de operación → MM/mes)
+//   Costos fijos/mes  = personal + publicidad + ocupación + canon + fondo promoción + gasto común,
+//                       cada uno dividido por SUS meses del año (personal, operación o renta)
+//   Break even/mes    = costos fijos/mes ÷ margen variable %
 //
-// El año 1 suele ser parcial: sus costos fijos incluyen el mes de personal previo
-// a la apertura y se reparten solo entre los meses en que el local vende.
+// Los meses que se pagan sin vender (personal contratado un mes antes de abrir,
+// renta previa a la apertura) NO se reparten entre los meses de venta: eso inflaba
+// el break even del año 1 por sobre el de los años siguientes. Van aparte, en
+// costosSinVenta.
 // ============================================================
 
 export interface BreakEvenYear {
   year: number; // 1..5
   mesesOperacion: number;
-  costosFijos: number; // MM CLP del año (positivo)
+  costosFijosMes: number; // MM CLP de un mes normal de operación (positivo; promedio del año)
+  costosSinVenta: number; // MM CLP del año pagados en meses en que el local aún no vende
   ventaMes: number; // venta proyectada, MM CLP/mes de operación (incluye escenario)
   breakEvenMes: number | null; // MM CLP/mes; null = no existe (sin meses de venta o margen variable ≤ 0)
   holgura: number | null; // cuánto puede caer la venta proyectada antes de EBITDA 0 (0,25 = 25%); negativo = falta venta
@@ -34,13 +38,18 @@ export function computeBreakEven(inputs: BCInputs, r: BCResult): BreakEvenResult
 
   const years = [1, 2, 3, 4, 5].map((year): BreakEvenYear => {
     const mesesOperacion = (r.ingresosTramos[year] || []).reduce((a, t) => a + t.meses, 0);
-    const costosFijos = -(
-      r.personal[year] + r.publicidad[year] + r.ocupacion[year] + r.canonArr[year] + r.fondoPromocion[year] + r.gastoComun[year]
-    );
+    const costos = [
+      { total: -r.personal[year], meses: year === 1 ? r.mesesPersonal : 12 },
+      { total: -(r.publicidad[year] + r.ocupacion[year]), meses: mesesOperacion },
+      { total: -(r.canonArr[year] + r.fondoPromocion[year] + r.gastoComun[year]), meses: r.mesesArr[year] },
+    ].map(({ total, meses }) => ({ mensual: meses > 0 ? total / meses : 0, meses }));
+    const costosFijosMes = costos.reduce((a, c) => a + c.mensual, 0);
+    const costosSinVenta = costos.reduce((a, c) => a + c.mensual * Math.max(0, c.meses - mesesOperacion), 0);
+
     const ventaMes = mesesOperacion > 0 ? r.ingresos[year] / mesesOperacion : 0;
-    const breakEvenMes = mesesOperacion > 0 && margenVariable > 0 ? costosFijos / margenVariable / mesesOperacion : null;
+    const breakEvenMes = mesesOperacion > 0 && margenVariable > 0 ? costosFijosMes / margenVariable : null;
     const holgura = breakEvenMes !== null && ventaMes > 0 ? (ventaMes - breakEvenMes) / ventaMes : null;
-    return { year, mesesOperacion, costosFijos, ventaMes, breakEvenMes, holgura };
+    return { year, mesesOperacion, costosFijosMes, costosSinVenta, ventaMes, breakEvenMes, holgura };
   });
 
   return { margenVariable, years };
