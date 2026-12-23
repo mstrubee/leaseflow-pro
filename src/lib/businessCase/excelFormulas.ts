@@ -1,6 +1,7 @@
 import type ExcelJS from "exceljs";
 import type { BCInputs, BCResult } from "./model";
 import { resolveOcupMesMM } from "./model";
+import { computeBreakEven } from "./breakEven";
 
 /**
  * Fórmulas vivas de Ocupación, Canon de Arriendo y Gasto Común + Fondo de
@@ -164,11 +165,13 @@ export function writeCanonGastosOcupacionFormulas(
 }
 
 /**
- * Break even mensual en la hoja "Supuestos" (filas 17 a 23): venta de un mes
- * normal de operación con la que su EBITDA es 0. Todo fórmula, sobre las filas del Resumen — misma
- * definición que computeBreakEven (breakEven.ts), que es la que muestra la pantalla.
+ * Break even mensual en la hoja "Supuestos" (filas 17 a 24): venta de un mes con
+ * la que su EBITDA es 0, promedio de cada año. Fórmulas sobre las filas del
+ * Resumen, con la misma definición que computeBreakEven (breakEven.ts), que es
+ * la que muestra la pantalla. Único dato pegado (azul, fila 24): qué parte de la
+ * renta del año se paga antes de abrir, que depende de los tramos del contrato.
  */
-export function writeBreakEvenFormulas(sup: ExcelJS.Worksheet): void {
+export function writeBreakEvenFormulas(sup: ExcelJS.Worksheet, inputs: BCInputs, r: BCResult): void {
   // Celda del Resumen para la columna/fila dada
   const res = (col: string, row: number) => `'Resumen business case'!${col}${row}`;
   // Meses de personal del año: el año 1 está en Resumen!A17; los demás, 12
@@ -181,7 +184,7 @@ export function writeBreakEvenFormulas(sup: ExcelJS.Worksheet): void {
     {
       row: 19, label: "Costos fijos (MM CLP/mes): personal, ocupación, canon, gasto común", fmt: FMT_NUM,
       formula: (s, r) =>
-        `IF(${s}13>0,-(${res(r, 17)}/${mesesPersonal(r)}+(${res(r, 18)}+${res(r, 21)})/${s}13+(${res(r, 22)}+${res(r, 23)})/${s}9),0)`,
+        `IF(${s}13>0,(-(${res(r, 17)}+${res(r, 18)}+${res(r, 21)}+${res(r, 22)}+${res(r, 23)})-${s}23)/${s}13,0)`,
     },
     {
       row: 20, label: "Break even (MM CLP/mes)", fmt: FMT_NUM, bold: true,
@@ -198,9 +201,17 @@ export function writeBreakEvenFormulas(sup: ExcelJS.Worksheet): void {
     {
       row: 23, label: "Pagado antes de abrir, sin venta (MM CLP/año, no incluido arriba)", fmt: FMT_NUM,
       formula: (s, r) =>
-        `-(${res(r, 17)}/${mesesPersonal(r)}*MAX(0,${mesesPersonal(r)}-${s}13)+(${res(r, 22)}+${res(r, 23)})/${s}9*MAX(0,${s}9-${s}13))`,
+        `-(${res(r, 17)}/${mesesPersonal(r)}*MAX(0,${mesesPersonal(r)}-${s}13)+(${res(r, 22)}+${res(r, 23)})*${s}24)`,
     },
   ];
+
+  sup.getCell("A24").value = "Parte de la renta del año que se paga antes de abrir";
+  computeBreakEven(inputs, r).years.forEach((y, i) => {
+    const c = sup.getCell(`${YEAR_COLS_SUP[i]}24`);
+    c.value = y.rentaSinVentaPct;
+    c.numFmt = FMT_PCT;
+    c.font = INPUT_FONT;
+  });
 
   sup.getCell("A17").value = "Break even mensual (venta de un mes con EBITDA = 0)";
   sup.getCell("A17").font = { bold: true };

@@ -1,62 +1,113 @@
+import { useState, type ReactNode } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import type { BCInputs, BCResult } from "@/lib/businessCase/model";
-import { breakEvenSummary, computeBreakEven } from "@/lib/businessCase/breakEven";
+import { breakEvenSummary, computeBreakEven, type BreakEvenMonth, type BreakEvenYear } from "@/lib/businessCase/breakEven";
 import { fmtMM, fmtPct } from "@/lib/businessCase/format";
 
-/** Break even mensual de cada año (venta de un mes con EBITDA = 0) para la pestaña Supuestos del Business Case. */
+interface Column {
+  key: string;
+  isMonth: boolean;
+  data: BreakEvenYear | BreakEvenMonth;
+  hasSales: boolean;
+}
+
+/**
+ * Break even mensual (venta de un mes con EBITDA = 0) para la pestaña Supuestos
+ * del Business Case. Cada año muestra su promedio mensual y se expande en
+ * columnas con el detalle de sus meses de operación.
+ */
 export function BreakEvenCard({ inputs, result }: { inputs: BCInputs; result: BCResult }) {
+  const [expandedYears, setExpandedYears] = useState<number[]>([]);
   const breakEven = computeBreakEven(inputs, result);
   const sinVenta = breakEven.years.filter((y) => y.costosSinVenta >= 0.05);
-  const labelCls = "pr-3 py-1 whitespace-nowrap text-muted-foreground";
-  const cellCls = "px-3 py-1 text-right whitespace-nowrap";
+  const expandable = breakEven.years.filter((y) => y.months.length > 0).map((y) => y.year);
+  const allExpanded = expandable.length > 0 && expandable.every((y) => expandedYears.includes(y));
+  const toggle = (year: number) =>
+    setExpandedYears((prev) => (prev.includes(year) ? prev.filter((y) => y !== year) : [...prev, year]));
+
+  const columns = breakEven.years.flatMap((y): Column[] => [
+    { key: `y${y.year}`, isMonth: false, data: y, hasSales: y.mesesOperacion > 0 },
+    ...(expandedYears.includes(y.year)
+      ? y.months.map((m, i) => ({ key: `y${y.year}m${i}`, isMonth: true, data: m, hasSales: true }))
+      : []),
+  ]);
+
+  // Primera columna fija: con años abiertos la tabla se desplaza hacia el lado
+  const labelCls = "sticky left-0 z-10 bg-background pr-3 py-1 whitespace-nowrap";
+  const cellCls = (c: Column) => `px-3 py-1 text-right whitespace-nowrap ${c.isMonth ? "bg-muted/40 font-normal" : ""}`;
+  const row = (label: string, render: (c: Column) => ReactNode, opts: { title?: string; bold?: boolean } = {}) => (
+    <tr className={opts.bold ? "font-semibold" : ""}>
+      <td className={`${labelCls} ${opts.bold ? "" : "text-muted-foreground"}`} title={opts.title}>{label}</td>
+      {columns.map((c) => <td key={c.key} className={cellCls(c)}>{render(c)}</td>)}
+    </tr>
+  );
 
   return (
     <div className="rounded-lg border p-3">
-      <h3 className="text-sm font-semibold">Break even mensual</h3>
-      <p className="text-xs text-muted-foreground">
-        Cuánto hay que vender en un mes normal de operación para que el EBITDA de ese mes sea 0. {breakEvenSummary(breakEven)}
-      </p>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold">Break even mensual</h3>
+          <p className="text-xs text-muted-foreground">
+            Cuánto hay que vender en un mes para que el EBITDA de ese mes sea 0. {breakEvenSummary(breakEven)}
+          </p>
+        </div>
+        {expandable.length > 0 && (
+          <Button size="sm" variant="outline" className="h-7 text-xs shrink-0" onClick={() => setExpandedYears(allExpanded ? [] : expandable)}>
+            {allExpanded ? "Contraer meses" : "Ver todos los meses"}
+          </Button>
+        )}
+      </div>
       <div className="mt-2 overflow-x-auto">
         <table className="text-xs">
           <thead>
             <tr className="text-muted-foreground">
-              <th></th>
-              {breakEven.years.map((y) => <th key={y.year} className="px-3 font-normal text-right">Año {y.year}</th>)}
+              <th className={labelCls}></th>
+              {columns.map((c) => {
+                if ("label" in c.data) return <th key={c.key} className={cellCls(c)}>{c.data.label}</th>;
+                const { year } = c.data;
+                const open = expandedYears.includes(year);
+                return (
+                  <th key={c.key} className={`${cellCls(c)} font-normal`}>
+                    {c.hasSales ? (
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-0.5 hover:text-foreground"
+                        aria-expanded={open}
+                        title={open ? "Ocultar los meses" : "Ver mes a mes"}
+                        onClick={() => toggle(year)}
+                      >
+                        {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}Año {year}
+                      </button>
+                    ) : (
+                      `Año ${year}`
+                    )}
+                  </th>
+                );
+              })}
             </tr>
           </thead>
           <tbody>
-            <tr className="font-semibold">
-              <td className="pr-3 py-1 whitespace-nowrap">Break even (MM/mes)</td>
-              {breakEven.years.map((y) => (
-                <td key={y.year} className={cellCls}>{y.breakEvenMes !== null ? `$${fmtMM(y.breakEvenMes)}` : "N/A"}</td>
-              ))}
-            </tr>
-            <tr>
-              <td className={labelCls}>Venta proyectada (MM/mes)</td>
-              {breakEven.years.map((y) => (
-                <td key={y.year} className={cellCls}>{y.mesesOperacion > 0 ? `$${fmtMM(y.ventaMes)}` : "—"}</td>
-              ))}
-            </tr>
-            <tr>
-              <td className={labelCls} title="Personal, ocupación, canon, fondo de promoción y gasto común">Costos fijos (MM/mes)</td>
-              {breakEven.years.map((y) => (
-                <td key={y.year} className={cellCls}>{y.mesesOperacion > 0 ? `$${fmtMM(y.costosFijosMes)}` : "—"}</td>
-              ))}
-            </tr>
-            <tr>
-              <td className={labelCls} title="Cuánto puede caer la venta proyectada antes de que el EBITDA sea 0. Negativo: falta venta para llegar al break even.">
-                Holgura sobre la venta
-              </td>
-              {breakEven.years.map((y) => (
-                <td key={y.year} className={`${cellCls} font-medium ${y.holgura === null ? "" : y.holgura >= 0 ? "text-green-700" : "text-red-600"}`}>
-                  {y.holgura !== null ? fmtPct(y.holgura) : "—"}
-                </td>
-              ))}
-            </tr>
+            {row("Break even (MM/mes)", ({ data }) => (data.breakEvenMes !== null ? `$${fmtMM(data.breakEvenMes)}` : "N/A"), { bold: true })}
+            {row("Venta proyectada (MM/mes)", ({ data, hasSales }) => (hasSales ? `$${fmtMM(data.ventaMes)}` : "—"))}
+            {row("Costos fijos (MM/mes)", ({ data, hasSales }) => (hasSales ? `$${fmtMM(data.costosFijosMes)}` : "—"), {
+              title: "Personal, ocupación, canon, fondo de promoción y gasto común",
+            })}
+            {row(
+              "Holgura sobre la venta",
+              ({ data }) =>
+                data.holgura !== null ? (
+                  <span className={`font-medium ${data.holgura >= 0 ? "text-green-700" : "text-red-600"}`}>{fmtPct(data.holgura)}</span>
+                ) : (
+                  "—"
+                ),
+              { title: "Cuánto puede caer la venta proyectada antes de que el EBITDA sea 0. Negativo: falta venta para llegar al break even." },
+            )}
           </tbody>
         </table>
       </div>
       <p className="mt-1 text-[10px] text-muted-foreground">
-        Break even = costos fijos del mes ÷ margen variable ({fmtPct(breakEven.margenVariable)} de la venta). Cada columna es el promedio mensual del año.
+        Break even = costos fijos del mes ÷ margen variable ({fmtPct(breakEven.margenVariable)} de la venta). Cada año es el promedio de sus meses de operación; clic en el año para ver mes a mes.
         {sinVenta.length > 0 &&
           ` No incluye lo que se paga antes de abrir, en meses sin venta: ${sinVenta.map((y) => `$${fmtMM(y.costosSinVenta)} MM en el Año ${y.year}`).join(", ")}.`}
       </p>

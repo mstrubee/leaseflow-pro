@@ -384,8 +384,8 @@ export async function exportBusinessCaseExcel(inputs: BCInputs, r: BCResult, con
   // arriendo escalonado (resolveCanonTiers) y UF promedio de cada año. Ver
   // excelFormulas.ts para el detalle y qué queda como dato de entrada.
   writeCanonGastosOcupacionFormulas(sup, res, inputs, r);
-  // Break even por año (hoja Supuestos, filas 17-23), a partir de las filas del Resumen.
-  writeBreakEvenFormulas(sup);
+  // Break even por año (hoja Supuestos, filas 17-24), a partir de las filas del Resumen.
+  writeBreakEvenFormulas(sup, inputs, r);
 
   // Gastos Generales: la plantilla usaba -0.8 MM/mes fijo; la app lo calcula
   // como % de ingresos (gralPct).
