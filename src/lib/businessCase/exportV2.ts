@@ -6,7 +6,7 @@ import { defaultAdminConfig } from "./model";
 import { fmtMM, fmtPct } from "./format";
 import { buildResumenEjecutivoRows, buildPnlRows } from "./reportRows";
 import { addNegocioCompletoSheet } from "./exportFullTermSheet";
-import { writeCanonGastosOcupacionFormulas } from "./excelFormulas";
+import { writeBreakEvenFormulas, writeCanonGastosOcupacionFormulas } from "./excelFormulas";
 import bcTemplateUrl from "@/assets/bc_template.xlsx?url";
 import { getLogoUrls } from "@/hooks/useAppLogos";
 import { companyKeyFromNames } from "@/lib/companyLogo";
@@ -384,6 +384,8 @@ export async function exportBusinessCaseExcel(inputs: BCInputs, r: BCResult, con
   // arriendo escalonado (resolveCanonTiers) y UF promedio de cada año. Ver
   // excelFormulas.ts para el detalle y qué queda como dato de entrada.
   writeCanonGastosOcupacionFormulas(sup, res, inputs, r);
+  // Break even por año (hoja Supuestos, filas 17-22), a partir de las filas del Resumen.
+  writeBreakEvenFormulas(sup);
 
   // Gastos Generales: la plantilla usaba -0.8 MM/mes fijo; la app lo calcula
   // como % de ingresos (gralPct).

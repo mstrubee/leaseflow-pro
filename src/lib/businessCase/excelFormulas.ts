@@ -161,5 +161,50 @@ export function writeCanonGastosOcupacionFormulas(
 
   // La plantilla no tiene fila de Fondo de Promoción: se agrupa con Gasto Común.
   if (r.fondoPromocion.some((x) => Math.abs(x) > 0)) res.getCell("C23").value = "Gasto común + Fondo Promoción";
+}
 
+/**
+ * Break even por año en la hoja "Supuestos" (filas 17 a 22): venta mensual con
+ * la que el EBITDA es 0. Todo fórmula, sobre las filas del Resumen — misma
+ * definición que computeBreakEven (breakEven.ts), que es la que muestra la pantalla.
+ */
+export function writeBreakEvenFormulas(sup: ExcelJS.Worksheet): void {
+  // Celda del Resumen para la columna/fila dada
+  const res = (col: string, row: number) => `'Resumen business case'!${col}${row}`;
+  const rows: { row: number; label: string; fmt: string; bold?: boolean; formula: (s: string, r: string) => string }[] = [
+    {
+      row: 18, label: "Margen variable (% de la venta)", fmt: FMT_PCT,
+      formula: (_s, r) => `IFERROR((${res(r, 15)}+${res(r, 19)}+${res(r, 20)})/${res(r, 10)},0)`,
+    },
+    {
+      row: 19, label: "Costos fijos (MM CLP/año): personal, ocupación, canon, gasto común", fmt: FMT_NUM,
+      formula: (_s, r) => `-(${res(r, 17)}+${res(r, 18)}+${res(r, 21)}+${res(r, 22)}+${res(r, 23)})`,
+    },
+    {
+      row: 20, label: "Break even (MM CLP/mes)", fmt: FMT_NUM, bold: true,
+      formula: (s) => `IF(AND(${s}18>0,${s}13>0),${s}19/${s}18/${s}13,"N/A")`,
+    },
+    {
+      row: 21, label: "Venta proyectada (MM CLP/mes)", fmt: FMT_NUM,
+      formula: (s, r) => `IF(${s}13>0,${res(r, 10)}/${s}13,0)`,
+    },
+    {
+      row: 22, label: "Holgura sobre la venta (negativo = falta venta)", fmt: FMT_PCT,
+      formula: (s) => `IFERROR((${s}21-${s}20)/${s}21,"N/A")`,
+    },
+  ];
+
+  sup.getCell("A17").value = "Break even (venta mensual con EBITDA = 0)";
+  sup.getCell("A17").font = { bold: true };
+  for (const { row, label, fmt, bold, formula } of rows) {
+    sup.getCell(`A${row}`).value = label;
+    if (bold) sup.getCell(`A${row}`).font = { bold: true };
+    YEAR_COLS_SUP.forEach((col, i) => {
+      const c = sup.getCell(`${col}${row}`);
+      c.value = { formula: formula(col, YEAR_COLS_RES[i]) } as ExcelJS.CellFormulaValue;
+      c.numFmt = fmt;
+      c.alignment = { horizontal: "right" };
+      if (bold) c.font = { bold: true };
+    });
+  }
 }
