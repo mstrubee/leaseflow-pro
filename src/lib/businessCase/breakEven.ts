@@ -1,30 +1,43 @@
 import type { BCInputs, BCResult } from "./model";
 
 // ============================================================
-// Break even operacional MENSUAL del Business Case: venta de un mes normal de
-// operación con la que el EBITDA de ese mes es 0. Se deriva de lo que ya calcula
-// computeBC (no se guarda ni participa de TIR/VAN).
+// Break even operacional MENSUAL del Business Case: venta de un mes con la que
+// el EBITDA de ese mes es 0. Se deriva de lo que ya calcula computeBC (no se
+// guarda ni participa de TIR/VAN).
 //
 //   Margen variable % = margen directo − otros costos dir. − costos variables
 //                       − gastos generales − tecnología   (todo lo que es % de la venta)
-//   Costos fijos/mes  = personal + publicidad + ocupación + canon + fondo promoción + gasto común,
-//                       cada uno dividido por SUS meses del año (personal, operación o renta)
+//   Costos fijos/mes  = personal + publicidad + ocupación + canon + fondo promoción + gasto común
 //   Break even/mes    = costos fijos/mes ÷ margen variable %
 //
-// Los meses que se pagan sin vender (personal contratado un mes antes de abrir,
-// renta previa a la apertura) NO se reparten entre los meses de venta: eso inflaba
-// el break even del año 1 por sobre el de los años siguientes. Van aparte, en
+// Cada año trae el detalle de sus meses de operación (`months`) y sus cifras son
+// el promedio de esos meses. Dentro de un año cambian el canon (tramos de
+// arriendo, gracia) y la venta (año de vida del local); la UF es la promedio del
+// año, igual que en computeBC.
+//
+// Lo que se paga en meses sin venta (personal contratado un mes antes de abrir,
+// renta previa a la apertura) NO se reparte entre los meses de venta: eso inflaba
+// el break even del año 1 por sobre el de los años siguientes. Va aparte, en
 // costosSinVenta.
 // ============================================================
 
-export interface BreakEvenYear {
-  year: number; // 1..5
-  mesesOperacion: number;
-  costosFijosMes: number; // MM CLP de un mes normal de operación (positivo; promedio del año)
-  costosSinVenta: number; // MM CLP del año pagados en meses en que el local aún no vende
-  ventaMes: number; // venta proyectada, MM CLP/mes de operación (incluye escenario)
+interface BreakEvenFigures {
+  costosFijosMes: number; // MM CLP/mes (positivo)
+  ventaMes: number; // venta proyectada, MM CLP/mes (incluye escenario)
   breakEvenMes: number | null; // MM CLP/mes; null = no existe (sin meses de venta o margen variable ≤ 0)
   holgura: number | null; // cuánto puede caer la venta proyectada antes de EBITDA 0 (0,25 = 25%); negativo = falta venta
+}
+
+export interface BreakEvenMonth extends BreakEvenFigures {
+  label: string; // "sep 27" (o "Mes 9" si el Business Case no tiene fecha de inicio)
+}
+
+export interface BreakEvenYear extends BreakEvenFigures {
+  year: number; // 1..5
+  mesesOperacion: number;
+  months: BreakEvenMonth[]; // meses de operación del año, en orden
+  costosSinVenta: number; // MM CLP del año pagados en meses en que el local aún no vende
+  rentaSinVentaPct: number; // fracción de la renta del año (canon + fondo + gasto común) pagada antes de abrir
 }
 
 export interface BreakEvenResult {
@@ -32,24 +45,66 @@ export interface BreakEvenResult {
   years: BreakEvenYear[];
 }
 
+const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+const sum = (arr: number[]) => arr.reduce((a, x) => a + x, 0);
+/** Reparte `total` según los pesos (0 si no hay pesos). */
+const spread = (total: number, weights: number[]) => {
+  const w = sum(weights);
+  return weights.map((x) => (w > 0 ? (total * x) / w : 0));
+};
+
+/** Renta (canon + fondo + gasto común) de cada mes calendario del año, ene..dic. Suma lo mismo que computeBC. */
+function rentaPorMes(r: BCResult, year: number): number[] {
+  const mesesRenta = r.mesesArr[year];
+  const primerMes = 12 - Math.ceil(mesesRenta - 1e-9); // la renta corre hasta diciembre
+  const ufPorMes = (r.canonTramos[year] || []).flatMap((t) => Array<number>(t.meses).fill(t.ufMes));
+  const desfase = 12 - ufPorMes.length;
+  // Fracción pagada de cada mes: solo el primero puede ser parcial
+  const fraccion = MESES.map((_, m) => (m < primerMes ? 0 : m === primerMes ? mesesRenta - (11 - primerMes) : 1));
+  const canon = spread(
+    -(r.canonArr[year] + r.fondoPromocion[year]),
+    fraccion.map((f, m) => f * (ufPorMes[Math.max(0, m - desfase)] ?? 0)),
+  );
+  const gastoComun = spread(-r.gastoComun[year], fraccion);
+  return canon.map((c, m) => c + gastoComun[m]);
+}
+
 export function computeBreakEven(inputs: BCInputs, r: BCResult): BreakEvenResult {
   const margenVariable =
     ((inputs.margenDir || 0) - (inputs.otrosCostosDir || 0) - (inputs.costosVar || 0) - (inputs.gralPct || 0) - (inputs.tecPct || 0)) / 100;
+  const figures = (costosFijosMes: number, ventaMes: number): BreakEvenFigures => {
+    const breakEvenMes = margenVariable > 0 ? costosFijosMes / margenVariable : null;
+    return { costosFijosMes, ventaMes, breakEvenMes, holgura: breakEvenMes !== null && ventaMes > 0 ? (ventaMes - breakEvenMes) / ventaMes : null };
+  };
 
   const years = [1, 2, 3, 4, 5].map((year): BreakEvenYear => {
-    const mesesOperacion = (r.ingresosTramos[year] || []).reduce((a, t) => a + t.meses, 0);
-    const costos = [
-      { total: -r.personal[year], meses: year === 1 ? r.mesesPersonal : 12 },
-      { total: -(r.publicidad[year] + r.ocupacion[year]), meses: mesesOperacion },
-      { total: -(r.canonArr[year] + r.fondoPromocion[year] + r.gastoComun[year]), meses: r.mesesArr[year] },
-    ].map(({ total, meses }) => ({ mensual: meses > 0 ? total / meses : 0, meses }));
-    const costosFijosMes = costos.reduce((a, c) => a + c.mensual, 0);
-    const costosSinVenta = costos.reduce((a, c) => a + c.mensual * Math.max(0, c.meses - mesesOperacion), 0);
+    const ventas = (r.ingresosTramos[year] || []).flatMap((t) => Array<number>(t.meses).fill(t.tasa * r.scenarioFactor));
+    const mesesOperacion = ventas.length;
+    const apertura = 12 - mesesOperacion; // primer mes con venta (0 = enero): se opera hasta diciembre
 
-    const ventaMes = mesesOperacion > 0 ? r.ingresos[year] / mesesOperacion : 0;
-    const breakEvenMes = mesesOperacion > 0 && margenVariable > 0 ? costosFijosMes / margenVariable : null;
-    const holgura = breakEvenMes !== null && ventaMes > 0 ? (ventaMes - breakEvenMes) / ventaMes : null;
-    return { year, mesesOperacion, costosFijosMes, costosSinVenta, ventaMes, breakEvenMes, holgura };
+    const mesesPersonal = year === 1 ? r.mesesPersonal : 12;
+    const personalMes = mesesPersonal > 0 ? -r.personal[year] / mesesPersonal : 0;
+    const operacionMes = mesesOperacion > 0 ? -(r.publicidad[year] + r.ocupacion[year]) / mesesOperacion : 0;
+    const renta = rentaPorMes(r, year);
+    const rentaSinVenta = sum(renta.slice(0, apertura));
+    const rentaTotal = sum(renta);
+
+    const months = ventas.map((venta, i): BreakEvenMonth => {
+      const m = apertura + i;
+      const label = r.anoRenta > 0 ? `${MESES[m]} ${String(r.anoRenta + year - 1).slice(-2)}` : `Mes ${m + 1}`;
+      return { label, ...figures(personalMes + operacionMes + renta[m], venta) };
+    });
+
+    return {
+      year,
+      mesesOperacion,
+      months,
+      costosSinVenta: personalMes * Math.max(0, mesesPersonal - mesesOperacion) + rentaSinVenta,
+      rentaSinVentaPct: rentaTotal > 0 ? rentaSinVenta / rentaTotal : 0,
+      ...(mesesOperacion > 0
+        ? figures(sum(months.map((x) => x.costosFijosMes)) / mesesOperacion, sum(ventas) / mesesOperacion)
+        : { costosFijosMes: 0, ventaMes: 0, breakEvenMes: null, holgura: null }),
+    };
   });
 
   return { margenVariable, years };
