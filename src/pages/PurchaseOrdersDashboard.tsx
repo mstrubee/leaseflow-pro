@@ -112,7 +112,7 @@ import { buildPrefillDraftFromGroup } from "@/lib/ocRequiredDraft";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn, formatCLP } from "@/lib/utils";
 import { backupOCFileToRepository, uploadFileToMultipleContracts } from "@/lib/repositoryBackup";
-import { loadBudgetTotals } from "@/lib/budgetTotals";
+import { loadBudgetTotals, loadLeafLineLiveAmountsUf } from "@/lib/budgetTotals";
 import { rejectAuthorizationRequest, clearLineRejections } from "@/lib/budgetLineRejection";
 import { LineObservationDialog, RejectAuthorizationDialog } from "@/components/budget/LineRejectionDialogs";
 import { FolderDestinationPicker } from "@/components/budget/FolderDestinationPicker";
@@ -386,6 +386,11 @@ const PurchaseOrdersDashboard = () => {
   const [requeridasStatusFilter, setRequeridasStatusFilter] = useState(DEFAULT_OC_STATUS_FILTER);
   const [solicitaLines, setSolicitaLines] = useState<SolicitaAutorizacionLine[]>([]);
   const [solicitaContractFilter, setSolicitaContractFilter] = useState("todos");
+  // Año propio de la pestaña (no el global, que parte en el año en curso): una solicitud
+  // pendiente de otro año (p. ej. CAPEX 2027 pedido en 2026) debe verse sin cambiar filtros.
+  const [solicitaYearFilter, setSolicitaYearFilter] = useState("todos");
+  // Monto en vivo por línea; mientras carga o si falla se usa el amount_uf guardado.
+  const [solicitaLiveAmounts, setSolicitaLiveAmounts] = useState<Map<string, number>>(new Map());
   const [approvingLineId, setApprovingLineId] = useState<string | null>(null);
   const [contracts, setContracts] = useState<Contract[]>([]);
   const [opexCategories, setOpexCategories] = useState<OpexCategory[]>([]);
@@ -1479,15 +1484,37 @@ const PurchaseOrdersDashboard = () => {
     return filtered;
   }, [ocRequiredGroups, yearFilter, searchTerm, requeridasContractFilter, requeridasStatusFilter]);
 
+  const solicitaBudgetIdsKey = useMemo(
+    () => [...new Set(solicitaLines.map((l) => l.budget_id))].sort().join(","),
+    [solicitaLines]
+  );
+  useEffect(() => {
+    if (!solicitaBudgetIdsKey || !(ufValue > 0)) return;
+    let cancelled = false;
+    loadLeafLineLiveAmountsUf(solicitaBudgetIdsKey.split(","), ufValue)
+      .then((amounts) => { if (!cancelled) setSolicitaLiveAmounts(amounts); })
+      .catch((error) => console.error("Error loading live amounts for authorization requests:", error));
+    return () => { cancelled = true; };
+  }, [solicitaBudgetIdsKey, ufValue]);
+
+  const solicitaYears = useMemo(
+    () => [...new Set(solicitaLines.map((l) => l.year).filter(Boolean))].sort((a, b) => b - a),
+    [solicitaLines]
+  );
+
   const filteredSolicitaLines = useMemo(() => {
-    const yearNum = parseInt(yearFilter);
     // Una línea de valor 0 no puede estar pendiente de aprobación (no hay nada que
     // autorizar): se oculta aunque la BD aún la tenga en "solicita_autorizar"
     // (datos previos a la regla que lo impide al marcarla). Las ya autorizadas
     // no se tocan (las reglas de Aprobadas se aplican al cargar).
-    let filtered = solicitaLines.filter(
-      (l) => l.year === yearNum && (l.status !== "solicita_autorizar" || Math.abs(l.amount_uf) > 0.0001)
-    );
+    // Se evalúa el monto en vivo, el mismo que valida el contrato al solicitar.
+    let filtered = solicitaLines
+      .map((l) => ({ ...l, amount_uf: solicitaLiveAmounts.get(l.id) ?? l.amount_uf }))
+      .filter((l) => l.status !== "solicita_autorizar" || Math.abs(l.amount_uf) > 0.0001);
+
+    if (solicitaYearFilter !== "todos") {
+      filtered = filtered.filter((l) => l.year === parseInt(solicitaYearFilter));
+    }
 
     if (searchTerm) {
       const term = searchTerm.toLowerCase();
@@ -1502,7 +1529,7 @@ const PurchaseOrdersDashboard = () => {
     }
 
     return filtered;
-  }, [solicitaLines, yearFilter, searchTerm, solicitaContractFilter, contracts]);
+  }, [solicitaLines, solicitaLiveAmounts, solicitaYearFilter, searchTerm, solicitaContractFilter, contracts]);
 
   const solicitaPending = useMemo(() => filteredSolicitaLines.filter((l) => l.status === "solicita_autorizar"), [filteredSolicitaLines]);
   // Aprobadas: las reglas (aprobada desde Pendientes, sin requerimiento definitivo ni OC)
@@ -5055,7 +5082,7 @@ const PurchaseOrdersDashboard = () => {
               </Card>
             </div>
 
-            {/* Filtros: Buscar (compartido), Proyecto */}
+            {/* Filtros: Buscar (compartido), Año (propio de la pestaña), Proyecto */}
             <Card className="mb-4">
               <CardContent className="pt-4">
                 <div className="flex gap-3 items-end overflow-x-auto pb-1">
@@ -5070,6 +5097,19 @@ const PurchaseOrdersDashboard = () => {
                         className="pl-9"
                       />
                     </div>
+                  </div>
+                  <div className="flex flex-col gap-1 shrink-0">
+                    <Label className="text-xs text-muted-foreground">Año presupuesto</Label>
+                    <SearchableSelect
+                      value={solicitaYearFilter}
+                      onValueChange={setSolicitaYearFilter}
+                      options={[
+                        { value: "todos", label: "Todos" },
+                        ...solicitaYears.map((year) => ({ value: year.toString(), label: year.toString() })),
+                      ]}
+                      placeholder="Año"
+                      triggerClassName="w-[120px]"
+                    />
                   </div>
                   <div className="flex flex-col gap-1 shrink-0">
                     <Label className="text-xs text-muted-foreground">Proyecto</Label>
@@ -5095,7 +5135,7 @@ const PurchaseOrdersDashboard = () => {
             ) : filteredSolicitaLines.length === 0 ? (
               <Card>
                 <CardContent className="py-12 text-center text-muted-foreground">
-                  No hay líneas pidiendo autorización (ni observadas) para el año {yearFilter}
+                  No hay líneas pidiendo autorización (ni observadas){solicitaYearFilter !== "todos" ? ` para el año ${solicitaYearFilter}` : ""}
                 </CardContent>
               </Card>
             ) : (
@@ -5112,6 +5152,7 @@ const PurchaseOrdersDashboard = () => {
                             <TableHead>Proyecto</TableHead>
                             <TableHead>Línea</TableHead>
                             <TableHead>Tipo</TableHead>
+                            <TableHead>Año</TableHead>
                             <TableHead className="text-right">Monto</TableHead>
                             <TableHead>Estado</TableHead>
                             <TableHead className="text-right">Acciones</TableHead>
@@ -5134,6 +5175,7 @@ const PurchaseOrdersDashboard = () => {
                                     {l.budget_type?.toUpperCase() || "N/A"}
                                   </Badge>
                                 </TableCell>
+                                <TableCell>{l.year}</TableCell>
                                 <TableCell className="text-right font-medium">{formatCLP(l.amount_uf * ufValue)}</TableCell>
                                 <TableCell>
                                   <Badge className="bg-orange-500 hover:bg-orange-600 text-white text-[10px]">Solicita Autorizar</Badge>
@@ -5196,6 +5238,7 @@ const PurchaseOrdersDashboard = () => {
                             <TableHead>Proyecto</TableHead>
                             <TableHead>Línea</TableHead>
                             <TableHead>Tipo</TableHead>
+                            <TableHead>Año</TableHead>
                             <TableHead className="text-right">Monto</TableHead>
                             <TableHead>Estado</TableHead>
                             <TableHead className="text-right">Acciones</TableHead>
@@ -5218,6 +5261,7 @@ const PurchaseOrdersDashboard = () => {
                                     {l.budget_type?.toUpperCase() || "N/A"}
                                   </Badge>
                                 </TableCell>
+                                <TableCell>{l.year}</TableCell>
                                 <TableCell className="text-right font-medium">{formatCLP(l.amount_uf * ufValue)}</TableCell>
                                 <TableCell>
                                   <button type="button" title="Ver observación" onClick={() => setObservationLine(l)}>
@@ -5278,6 +5322,7 @@ const PurchaseOrdersDashboard = () => {
                             <TableHead>Proyecto</TableHead>
                             <TableHead>Línea</TableHead>
                             <TableHead>Tipo</TableHead>
+                            <TableHead>Año</TableHead>
                             <TableHead className="text-right">Monto</TableHead>
                             <TableHead>Estado</TableHead>
                             <TableHead className="text-right">Acciones</TableHead>
@@ -5300,6 +5345,7 @@ const PurchaseOrdersDashboard = () => {
                                     {l.budget_type?.toUpperCase() || "N/A"}
                                   </Badge>
                                 </TableCell>
+                                <TableCell>{l.year}</TableCell>
                                 <TableCell className="text-right font-medium">{formatCLP(l.amount_uf * ufValue)}</TableCell>
                                 <TableCell>
                                   <Badge className="bg-green-500 text-[10px]">Autorizado</Badge>
