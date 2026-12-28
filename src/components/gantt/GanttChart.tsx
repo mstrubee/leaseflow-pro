@@ -1,7 +1,7 @@
 import { useMemo, useState, useRef, useEffect, useCallback } from "react";
 import { GanttTask, OrgMember } from "@/hooks/useGantt";
 import { Holiday, calculateDuration, calculateEndDate, calculateStartDate } from "@/lib/ganttDateUtils";
-import { getGanttDateRange, getTaskStatusColor, formatGanttDate } from "@/lib/ganttDateUtils";
+import { computeAutoProgress, computeEffectiveProgressMap, getGanttDateRange, getTaskStatusColor, formatGanttDate } from "@/lib/ganttDateUtils";
 import { format, differenceInDays, parseISO, eachDayOfInterval, isWeekend, addDays } from "date-fns";
 import { es } from "date-fns/locale";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -135,21 +135,6 @@ function TaskNameInput({
   );
 }
 
-
-// Auto-progress based on today's date vs task start/end
-function computeAutoProgress(task: GanttTask): number {
-  if (!task.start_date || !task.end_date) return 0;
-  const start = parseISO(task.start_date).getTime();
-  const end = parseISO(task.end_date).getTime();
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const now = today.getTime();
-  if (now <= start) return 0;
-  if (now >= end) return 100;
-  const total = end - start;
-  if (total <= 0) return 0;
-  return Math.round(((now - start) / total) * 100);
-}
 
 // Predefined color palette for Gantt task bars
 const TASK_COLORS: Array<{ name: string; value: string }> = [
@@ -1346,20 +1331,11 @@ export function GanttChart({
 
   // Progreso efectivo: una línea madre muestra el progreso agregado de sus hijas
   // (promedio ponderado por duración); una hoja usa su progreso manual o automático.
-  const getEffectiveProgress = useCallback((task: GanttTask): number => {
-    const children = tasks.filter((t) => t.parent_id === task.id);
-    if (children.length === 0) {
-      return task.progress && task.progress > 0 ? task.progress : computeAutoProgress(task);
-    }
-    let totalW = 0;
-    let acc = 0;
-    for (const c of children) {
-      const w = c.duration_days && c.duration_days > 0 ? c.duration_days : 1;
-      totalW += w;
-      acc += w * getEffectiveProgress(c);
-    }
-    return totalW > 0 ? Math.round(acc / totalW) : 0;
-  }, [tasks]);
+  const effectiveProgress = useMemo(() => computeEffectiveProgressMap(tasks), [tasks]);
+  const getEffectiveProgress = useCallback(
+    (task: GanttTask): number => effectiveProgress.get(task.id) ?? 0,
+    [effectiveProgress]
+  );
 
   const handleSetColor = async (taskId: string, color: string | null) => {
     await onUpdateTask(taskId, { color } as Partial<GanttTask>, { skipPropagation: true });

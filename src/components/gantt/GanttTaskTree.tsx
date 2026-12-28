@@ -15,7 +15,7 @@ import {
   Calendar, FileText, Loader2, ShoppingCart, CheckCircle2, Eye, EyeOff, FileDown,
   ChevronsDownUp, ChevronsUpDown
 } from "lucide-react";
-import { formatGanttDate, calculateDuration, calculateEndDate, calculateStartDate, computeEffectiveDatesMap } from "@/lib/ganttDateUtils";
+import { formatGanttDate, calculateDuration, calculateEndDate, calculateStartDate, computeEffectiveDatesMap, computeEffectiveProgressMap } from "@/lib/ganttDateUtils";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
 import { supabase } from "@/integrations/supabase/client";
@@ -126,6 +126,7 @@ export function GanttTaskTree({
 
   // Parent rows show dates rolled up from their children, same as the Gantt chart and PDF.
   const effectiveDates = useMemo(() => computeEffectiveDatesMap(allTasks), [allTasks]);
+  const effectiveProgress = useMemo(() => computeEffectiveProgressMap(allTasks), [allTasks]);
 
   const allParentTaskIds = useMemo(() => {
     const ids: string[] = [];
@@ -345,7 +346,7 @@ export function GanttTaskTree({
                     ? parentDuration
                     : `${task.duration_days} días ${task.duration_type === "business" ? "háb." : "corr."}`}
                 </span>
-                <span>{task.progress}%</span>
+                <span>{effectiveProgress.get(task.id) ?? 0}%</span>
                 {task.dependencies && task.dependencies.length > 0 && (
                   <span className="flex items-center gap-1">
                     <Link className="h-3 w-3" />

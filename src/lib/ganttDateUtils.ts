@@ -181,6 +181,75 @@ export function computeEffectiveDatesMap(
 }
 
 /**
+ * Auto-progress (0-100) based on today's date vs task start/end
+ */
+export function computeAutoProgress(task: {
+  start_date: string | null;
+  end_date: string | null;
+}): number {
+  if (!task.start_date || !task.end_date) return 0;
+  const start = parseISO(task.start_date).getTime();
+  const end = parseISO(task.end_date).getTime();
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const now = today.getTime();
+  if (now <= start) return 0;
+  if (now >= end) return 100;
+  const total = end - start;
+  if (total <= 0) return 0;
+  return Math.round(((now - start) / total) * 100);
+}
+
+/**
+ * Progreso EFECTIVO de cada tarea: una hoja usa su progreso manual (> 0) o, si no
+ * tiene, el automático según la fecha de hoy; una tarea madre muestra el promedio
+ * de sus hijas ponderado por duración (recursivo). Toda vista o exportación que
+ * muestre progreso debe usar esto y no task.progress directamente.
+ */
+export function computeEffectiveProgressMap(
+  tasks: Array<{
+    id: string;
+    parent_id: string | null;
+    start_date: string | null;
+    end_date: string | null;
+    duration_days: number;
+    progress: number | null;
+  }>
+): Map<string, number> {
+  const childrenByParent = new Map<string, typeof tasks>();
+  tasks.forEach((t) => {
+    if (t.parent_id) {
+      const arr = childrenByParent.get(t.parent_id) || [];
+      arr.push(t);
+      childrenByParent.set(t.parent_id, arr);
+    }
+  });
+  const memo = new Map<string, number>();
+  const compute = (task: (typeof tasks)[number]): number => {
+    const cached = memo.get(task.id);
+    if (cached !== undefined) return cached;
+    const kids = childrenByParent.get(task.id) || [];
+    let result: number;
+    if (kids.length === 0) {
+      result = task.progress && task.progress > 0 ? task.progress : computeAutoProgress(task);
+    } else {
+      let totalWeight = 0;
+      let acc = 0;
+      for (const c of kids) {
+        const weight = c.duration_days && c.duration_days > 0 ? c.duration_days : 1;
+        totalWeight += weight;
+        acc += weight * compute(c);
+      }
+      result = Math.round(acc / totalWeight);
+    }
+    memo.set(task.id, result);
+    return result;
+  };
+  tasks.forEach((t) => compute(t));
+  return memo;
+}
+
+/**
  * Get date range for Gantt chart display
  */
 export function getGanttDateRange(

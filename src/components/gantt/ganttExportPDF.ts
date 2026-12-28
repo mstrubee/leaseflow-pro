@@ -3,7 +3,7 @@ import autoTable from "jspdf-autotable";
 import { format, parseISO, eachDayOfInterval, differenceInCalendarDays, isWeekend } from "date-fns";
 import { es } from "date-fns/locale";
 import { GanttTask, Holiday, OrgMember } from "@/hooks/useGantt";
-import { computeEffectiveDatesMap, getGanttDateRange } from "@/lib/ganttDateUtils";
+import { computeEffectiveDatesMap, computeEffectiveProgressMap, getGanttDateRange } from "@/lib/ganttDateUtils";
 import { getLogoUrls } from "@/hooks/useAppLogos";
 
 interface ExportOptions {
@@ -110,6 +110,7 @@ export async function exportGanttToPDF(
   // (their stored start/end/duration can be stale). Computed over allTasks so that
   // hiding completed children does not shift the parent's dates.
   const effectiveDates = computeEffectiveDatesMap(allTasks);
+  const effectiveProgress = computeEffectiveProgressMap(allTasks);
   const parentIds = new Set(allTasks.map((t) => t.parent_id).filter(Boolean));
   const flat = flattenTree(filteredTree).map(({ task, level }) => {
     if (!parentIds.has(task.id)) return { task, level };
@@ -423,7 +424,7 @@ export async function exportGanttToPDF(
     formatDuration(task, "días", "háb."),
     task.end_date ? format(parseISO(task.end_date), "dd/MM/yyyy") : "—",
     statusLabel[task.status] || task.status,
-    `${task.progress || 0}%`,
+    `${effectiveProgress.get(task.id) ?? 0}%`,
   ]);
 
   autoTable(doc, {
