@@ -1,6 +1,6 @@
 import { useMemo, useState, useRef, useEffect, useCallback } from "react";
 import { GanttTask, OrgMember } from "@/hooks/useGantt";
-import { Holiday, calculateEndDate, calculateStartDate } from "@/lib/ganttDateUtils";
+import { Holiday, calculateDuration, calculateEndDate, calculateStartDate } from "@/lib/ganttDateUtils";
 import { getGanttDateRange, getTaskStatusColor, formatGanttDate } from "@/lib/ganttDateUtils";
 import { format, differenceInDays, parseISO, eachDayOfInterval, isWeekend, addDays } from "date-fns";
 import { es } from "date-fns/locale";
@@ -2732,10 +2732,14 @@ export function GanttChart({
                             <div className="space-y-1">
                               <p className="font-medium">{task.name}</p>
                               <p className="text-xs">
-                                {formatGanttDate(task.start_date)} - {formatGanttDate(task.end_date)}
+                                {formatGanttDate(getEffectiveDates(task).start)} - {formatGanttDate(getEffectiveDates(task).end)}
                               </p>
                               <p className="text-xs">
-                                Duración: {task.duration_days} días ({task.duration_type === "business" ? "hábiles" : "corridos"})
+                                Duración: {(() => {
+                                  if (!hasChildren) return `${task.duration_days} días (${task.duration_type === "business" ? "hábiles" : "corridos"})`;
+                                  const { start, end } = getEffectiveDates(task);
+                                  return start && end ? `${calculateDuration(start, end, "calendar", [])} días (corridos)` : "—";
+                                })()}
                               </p>
                               <p className="text-xs">Progreso: {hasChildren ? `${getEffectiveProgress(task)}% (hijas)` : (task.progress && task.progress > 0 ? `${task.progress}% (manual)` : `${computeAutoProgress(task)}% (auto)`)}</p>
                               <p className="text-xs text-muted-foreground mt-1">

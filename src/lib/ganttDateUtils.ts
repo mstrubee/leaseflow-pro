@@ -127,6 +127,59 @@ export function applyLag(
   }
 }
 
+export interface EffectiveDates {
+  start: string | null;
+  end: string | null;
+}
+
+/**
+ * Calcula las fechas EFECTIVAS de cada tarea: una hoja usa sus propias fechas;
+ * una tarea madre refleja el mínimo inicio y máximo término de sus descendientes
+ * (recursivo). Garantiza que la madre siempre refleje a sus hijas aunque el valor
+ * guardado esté desactualizado. Toda vista o exportación que muestre fechas de
+ * tareas madre debe usar esto y no start_date/end_date directamente.
+ */
+export function computeEffectiveDatesMap(
+  tasks: Array<{
+    id: string;
+    parent_id: string | null;
+    start_date: string | null;
+    end_date: string | null;
+  }>
+): Map<string, EffectiveDates> {
+  const childrenByParent = new Map<string, typeof tasks>();
+  tasks.forEach((t) => {
+    if (t.parent_id) {
+      const arr = childrenByParent.get(t.parent_id) || [];
+      arr.push(t);
+      childrenByParent.set(t.parent_id, arr);
+    }
+  });
+  const memo = new Map<string, EffectiveDates>();
+  const compute = (task: (typeof tasks)[number]): EffectiveDates => {
+    const cached = memo.get(task.id);
+    if (cached) return cached;
+    const kids = childrenByParent.get(task.id) || [];
+    if (kids.length === 0) {
+      const r = { start: task.start_date, end: task.end_date };
+      memo.set(task.id, r);
+      return r;
+    }
+    let minStart: string | null = null;
+    let maxEnd: string | null = null;
+    for (const c of kids) {
+      const { start, end } = compute(c);
+      if (start && (!minStart || start < minStart)) minStart = start;
+      if (end && (!maxEnd || end > maxEnd)) maxEnd = end;
+    }
+    const r = { start: minStart, end: maxEnd };
+    memo.set(task.id, r);
+    return r;
+  };
+  tasks.forEach((t) => compute(t));
+  return memo;
+}
+
 /**
  * Get date range for Gantt chart display
  */

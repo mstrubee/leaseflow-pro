@@ -15,7 +15,7 @@ import {
   Calendar, FileText, Loader2, ShoppingCart, CheckCircle2, Eye, EyeOff, FileDown,
   ChevronsDownUp, ChevronsUpDown
 } from "lucide-react";
-import { formatGanttDate, calculateEndDate, calculateStartDate } from "@/lib/ganttDateUtils";
+import { formatGanttDate, calculateDuration, calculateEndDate, calculateStartDate, computeEffectiveDatesMap } from "@/lib/ganttDateUtils";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
 import { supabase } from "@/integrations/supabase/client";
@@ -123,6 +123,9 @@ export function GanttTaskTree({
   onExportPDF,
 }: GanttTaskTreeProps) {
   const [hideCompleted, setHideCompleted] = useState(false);
+
+  // Parent rows show dates rolled up from their children, same as the Gantt chart and PDF.
+  const effectiveDates = useMemo(() => computeEffectiveDatesMap(allTasks), [allTasks]);
 
   const allParentTaskIds = useMemo(() => {
     const ids: string[] = [];
@@ -302,6 +305,8 @@ export function GanttTaskTree({
     const isCompleted = task.status === "completed";
 
     const isExpanded = expandedTasks.has(task.id);
+    const { start, end } = effectiveDates.get(task.id) ?? { start: task.start_date, end: task.end_date };
+    const parentDuration = start && end ? `${calculateDuration(start, end, "calendar", [])} días corr.` : "—";
     return (
       <div key={task.id}>
         <Collapsible open={isExpanded} onOpenChange={() => toggleExpand(task.id)}>
@@ -333,10 +338,12 @@ export function GanttTaskTree({
               <div className="flex items-center gap-3 text-xs text-muted-foreground mt-1">
                 <span className="flex items-center gap-1">
                   <Calendar className="h-3 w-3" />
-                  {formatGanttDate(task.start_date)} - {formatGanttDate(task.end_date)}
+                  {formatGanttDate(start)} - {formatGanttDate(end)}
                 </span>
                 <span>
-                  {task.duration_days} días {task.duration_type === "business" ? "háb." : "corr."}
+                  {hasChildren
+                    ? parentDuration
+                    : `${task.duration_days} días ${task.duration_type === "business" ? "háb." : "corr."}`}
                 </span>
                 <span>{task.progress}%</span>
                 {task.dependencies && task.dependencies.length > 0 && (

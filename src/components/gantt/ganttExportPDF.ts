@@ -1,9 +1,9 @@
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
-import { format, parseISO, eachDayOfInterval, differenceInDays, isWeekend } from "date-fns";
+import { format, parseISO, eachDayOfInterval, differenceInCalendarDays, isWeekend } from "date-fns";
 import { es } from "date-fns/locale";
 import { GanttTask, Holiday, OrgMember } from "@/hooks/useGantt";
-import { getGanttDateRange } from "@/lib/ganttDateUtils";
+import { computeEffectiveDatesMap, getGanttDateRange } from "@/lib/ganttDateUtils";
 import { getLogoUrls } from "@/hooks/useAppLogos";
 
 interface ExportOptions {
@@ -105,8 +105,28 @@ export async function exportGanttToPDF(
       .map((n) => ({ ...n, children: n.children ? filterTree(n.children) : [] }));
   };
   const filteredTree = filterTree(taskTree);
-  const flat = flattenTree(filteredTree);
+
+  // Same dates the on-screen Gantt shows: parent tasks roll up from their children
+  // (their stored start/end/duration can be stale). Computed over allTasks so that
+  // hiding completed children does not shift the parent's dates.
+  const effectiveDates = computeEffectiveDatesMap(allTasks);
+  const parentIds = new Set(allTasks.map((t) => t.parent_id).filter(Boolean));
+  const flat = flattenTree(filteredTree).map(({ task, level }) => {
+    if (!parentIds.has(task.id)) return { task, level };
+    const { start, end } = effectiveDates.get(task.id) ?? { start: null, end: null };
+    return { task: { ...task, start_date: start, end_date: end }, level };
+  });
   const filteredFlat = flat.map((f) => f.task);
+
+  // Parent duration is the calendar span of its children; leaves show their own.
+  const formatDuration = (task: GanttTask, calendarLabel: string, businessLabel: string) => {
+    if (parentIds.has(task.id)) {
+      if (!task.start_date || !task.end_date) return "—";
+      const span = differenceInCalendarDays(parseISO(task.end_date), parseISO(task.start_date)) + 1;
+      return `${span} ${calendarLabel}`;
+    }
+    return `${task.duration_days} ${task.duration_type === "business" ? businessLabel : calendarLabel}`;
+  };
 
   const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -159,7 +179,9 @@ export async function exportGanttToPDF(
 
   const ganttLeft = chartLeft + tableLeftWidth;
   const ganttWidth = pageWidth - ganttLeft - chartLeft;
-  const dayWidth = hasDates ? Math.max(0.6, ganttWidth / totalDays) : 0;
+  // Always fit the whole range in the page: a minimum width here pushes the last
+  // months (and their bars) off the right edge on long schedules.
+  const dayWidth = hasDates ? ganttWidth / totalDays : 0;
 
   const rowHeight = 6;
   const headerHeight = 8;
@@ -198,13 +220,23 @@ export async function exportGanttToPDF(
     doc.setFont("helvetica", "bold");
     doc.setTextColor(255);
     let lastMonth = "";
+    let nextLabelX = ganttLeft; // skip labels that would overlap on long schedules
+    // The first month is usually partial: drop its label if it would hide the next one.
+    const firstMonth = format(days[0], "yyyy-MM");
+    const secondMonthIdx = days.findIndex((d) => format(d, "yyyy-MM") !== firstMonth);
     days.forEach((day, idx) => {
       const monthKey = format(day, "MMM yy", { locale: es });
       if (monthKey !== lastMonth) {
         const x = ganttLeft + idx * dayWidth;
         doc.setDrawColor(255);
         doc.line(x, chartTop, x, chartTop + headerHeight);
-        doc.text(monthKey, x + 1, chartTop + 5.5);
+        const labelEnd = x + 1 + doc.getTextWidth(monthKey);
+        const hidesNextMonth =
+          idx === 0 && secondMonthIdx > 0 && labelEnd > ganttLeft + secondMonthIdx * dayWidth;
+        if (!hidesNextMonth && x >= nextLabelX && labelEnd <= ganttLeft + ganttWidth) {
+          doc.text(monthKey, x + 1, chartTop + 5.5);
+          nextLabelX = labelEnd;
+        }
         lastMonth = monthKey;
       }
     });
@@ -312,7 +344,7 @@ export async function exportGanttToPDF(
 
     // Duration
     doc.text(
-      `${task.duration_days} ${task.duration_type === "business" ? "h" : "d"}`,
+      formatDuration(task, "d", "h"),
       dx + COL.duration / 2,
       y + rowHeight - 2,
       { align: "center" }
@@ -329,8 +361,8 @@ export async function exportGanttToPDF(
 
     // Bar
     if (hasDates && task.start_date && task.end_date) {
-      const startOffset = differenceInDays(parseISO(task.start_date), minDate);
-      const dur = differenceInDays(parseISO(task.end_date), parseISO(task.start_date)) + 1;
+      const startOffset = differenceInCalendarDays(parseISO(task.start_date), minDate);
+      const dur = differenceInCalendarDays(parseISO(task.end_date), parseISO(task.start_date)) + 1;
       const x = ganttLeft + startOffset * dayWidth;
       const w = Math.max(0.5, dur * dayWidth);
 
@@ -388,7 +420,7 @@ export async function exportGanttToPDF(
       ? memberById.get(task.responsible_member_id)?.name ?? "—"
       : "—",
     task.start_date ? format(parseISO(task.start_date), "dd/MM/yyyy") : "—",
-    `${task.duration_days} ${task.duration_type === "business" ? "háb." : "días"}`,
+    formatDuration(task, "días", "háb."),
     task.end_date ? format(parseISO(task.end_date), "dd/MM/yyyy") : "—",
     statusLabel[task.status] || task.status,
     `${task.progress || 0}%`,
