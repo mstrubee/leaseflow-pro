@@ -1,8 +1,8 @@
 import jsPDF from "jspdf";
-import { format, parseISO, eachDayOfInterval, differenceInDays, isWeekend, addDays } from "date-fns";
+import { format, parseISO, eachDayOfInterval, differenceInCalendarDays, isWeekend } from "date-fns";
 import { es } from "date-fns/locale";
 import { GanttTask, Holiday, OrgMember } from "@/hooks/useGantt";
-import { getGanttDateRange } from "@/lib/ganttDateUtils";
+import { computeEffectiveDatesMap, getGanttDateRange } from "@/lib/ganttDateUtils";
 import { getLogoUrls } from "@/hooks/useAppLogos";
 import { GanttExportColumnKey } from "./ganttExportColumns";
 
@@ -18,8 +18,8 @@ interface ExportOptions {
 const COMPLETED_GREEN: [number, number, number] = [34, 197, 94];
 const COMPLETED_GREEN_DARK: [number, number, number] = [21, 128, 61];
 const COMPLETED_ROW_TINT: [number, number, number] = [236, 253, 245];
-// Start dates moved to the next working day are shown in orange.
-const ADJUSTED_ORANGE: [number, number, number] = [180, 90, 0];
+// Start dates that fall on a weekend/holiday are flagged in orange.
+const NON_WORKING_ORANGE: [number, number, number] = [180, 90, 0];
 
 const drawCheckMark = (doc: jsPDF, x: number, y: number, size: number) => {
   doc.setDrawColor(255);
@@ -104,14 +104,6 @@ const isNonWorkingDayDate = (dateStr: string, holidays: Holiday[]): boolean => {
   return holidays.some((h) => h.date === dateStr);
 };
 
-const getNextWorkingDayStr = (dateStr: string, holidays: Holiday[]): string => {
-  let d = addDays(parseISO(dateStr), 1);
-  while (isWeekend(d) || holidays.some((h) => h.date === format(d, "yyyy-MM-dd"))) {
-    d = addDays(d, 1);
-  }
-  return format(d, "yyyy-MM-dd");
-};
-
 export async function exportGanttToPDF(
   taskTree: GanttTask[],
   allTasks: GanttTask[],
@@ -152,30 +144,27 @@ export async function exportGanttToPDF(
       .map((n) => ({ ...n, children: n.children ? filterTree(n.children) : [] }));
   };
   const filteredTree = filterTree(taskTree);
-  const flat = flattenTree(filteredTree);
+
+  // Same dates the on-screen Gantt shows: parent tasks roll up from their children
+  // (their stored start/end/duration can be stale). Computed over allTasks so that
+  // hiding completed children does not shift the parent's dates.
+  const effectiveDates = computeEffectiveDatesMap(allTasks);
+  const parentIds = new Set(allTasks.map((t) => t.parent_id).filter(Boolean));
+  const flat = flattenTree(filteredTree).map(({ task, level }) => {
+    if (!parentIds.has(task.id)) return { task, level };
+    const { start, end } = effectiveDates.get(task.id) ?? { start: null, end: null };
+    return { task: { ...task, start_date: start, end_date: end }, level };
+  });
   const filteredFlat = flat.map((f) => f.task);
   const hasCompleted = flat.some((f) => f.task.status === "completed");
 
-  // Build map of tasks whose start_date falls on a non-working day → shifted to next working day
-  const effectiveDateMap = new Map<string, string>();
-  filteredFlat.forEach((task) => {
-    if (task.start_date && isNonWorkingDayDate(task.start_date, holidays)) {
-      effectiveDateMap.set(task.id, getNextWorkingDayStr(task.start_date, holidays));
-    }
-  });
-
-  // Start/end dates actually drawn for a task (shifted when the start falls on a non-working day)
-  const getEffectiveDates = (task: GanttTask) => {
-    const adjusted = effectiveDateMap.has(task.id);
-    const start = effectiveDateMap.get(task.id) ?? task.start_date;
-    const shiftDays =
-      adjusted && task.start_date && start ? differenceInDays(parseISO(start), parseISO(task.start_date)) : 0;
-    const end =
-      task.end_date && shiftDays > 0
-        ? format(addDays(parseISO(task.end_date), shiftDays), "yyyy-MM-dd")
-        : task.end_date;
-    return { start, end, adjusted };
-  };
+  // Leaf tasks starting on a non-working day are flagged (orange), but their dates
+  // are printed exactly as the screen shows them.
+  const nonWorkingStartIds = new Set(
+    filteredFlat
+      .filter((t) => !parentIds.has(t.id) && t.start_date && isNonWorkingDayDate(t.start_date, holidays))
+      .map((t) => t.id)
+  );
 
   const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -224,9 +213,7 @@ export async function exportGanttToPDF(
   const chartCellText = (
     task: GanttTask,
     key: (typeof chartColumns)[number]["key"],
-    width: number,
-    effStart: string | null,
-    effEnd: string | null
+    width: number
   ): string => {
     switch (key) {
       case "responsible": {
@@ -235,11 +222,16 @@ export async function exportGanttToPDF(
         return name.length > maxChars ? name.slice(0, maxChars - 1) + "…" : name;
       }
       case "start":
-        return effStart ? format(parseISO(effStart), "dd/MM/yy") : "—";
+        return task.start_date ? format(parseISO(task.start_date), "dd/MM/yy") : "—";
       case "duration":
+        // Parents show the calendar span of their children, as on screen.
+        if (parentIds.has(task.id)) {
+          if (!task.start_date || !task.end_date) return "—";
+          return `${differenceInCalendarDays(parseISO(task.end_date), parseISO(task.start_date)) + 1} d`;
+        }
         return `${task.duration_days} ${task.duration_type === "business" ? "h" : "d"}`;
       case "end":
-        return effEnd ? format(parseISO(effEnd), "dd/MM/yy") : "—";
+        return task.end_date ? format(parseISO(task.end_date), "dd/MM/yy") : "—";
     }
   };
 
@@ -252,7 +244,9 @@ export async function exportGanttToPDF(
 
   const ganttLeft = chartLeft + tableLeftWidth;
   const ganttWidth = pageWidth - ganttLeft - chartLeft;
-  const dayWidth = hasDates ? Math.max(0.6, ganttWidth / totalDays) : 0;
+  // Always fit the whole range in the page: a minimum width here pushes the last
+  // months (and their bars) off the right edge on long schedules.
+  const dayWidth = hasDates ? ganttWidth / totalDays : 0;
 
   const rowHeight = 6;
   const headerHeight = 8;
@@ -295,13 +289,23 @@ export async function exportGanttToPDF(
     doc.setFont("helvetica", "bold");
     doc.setTextColor(255);
     let lastMonth = "";
+    let nextLabelX = ganttLeft; // skip labels that would overlap on long schedules
+    // The first month is usually partial: drop its label if it would hide the next one.
+    const firstMonth = format(days[0], "yyyy-MM");
+    const secondMonthIdx = days.findIndex((d) => format(d, "yyyy-MM") !== firstMonth);
     days.forEach((day, idx) => {
       const monthKey = format(day, "MMM yy", { locale: es });
       if (monthKey !== lastMonth) {
         const x = ganttLeft + idx * dayWidth;
         doc.setDrawColor(255);
         doc.line(x, chartTop, x, chartTop + headerHeight);
-        doc.text(monthKey, x + 1, chartTop + 5.5);
+        const labelEnd = x + 1 + doc.getTextWidth(monthKey);
+        const hidesNextMonth =
+          idx === 0 && secondMonthIdx > 0 && labelEnd > ganttLeft + secondMonthIdx * dayWidth;
+        if (!hidesNextMonth && x >= nextLabelX && labelEnd <= ganttLeft + ganttWidth) {
+          doc.text(monthKey, x + 1, chartTop + 5.5);
+          nextLabelX = labelEnd;
+        }
         lastMonth = monthKey;
       }
     });
@@ -326,8 +330,6 @@ export async function exportGanttToPDF(
   };
 
   flat.forEach(({ task, level }) => {
-    const { start: effStart, end: effEnd, adjusted: startAdjusted } = getEffectiveDates(task);
-
     if (rowsOnPage >= maxRowsPerPage) {
       doc.addPage();
       y = 12;
@@ -390,9 +392,9 @@ export async function exportGanttToPDF(
     // Remaining columns (an adjusted start date is shown in orange)
     let dx = chartLeft + NAME_COL_WIDTH;
     chartColumns.forEach((col) => {
-      const text = chartCellText(task, col.key, col.width, effStart, effEnd);
-      const highlight = col.key === "start" && startAdjusted;
-      if (highlight) doc.setTextColor(...ADJUSTED_ORANGE);
+      const text = chartCellText(task, col.key, col.width);
+      const highlight = col.key === "start" && nonWorkingStartIds.has(task.id);
+      if (highlight) doc.setTextColor(...NON_WORKING_ORANGE);
       if (col.align === "center") {
         doc.text(text, dx + col.width / 2, y + rowHeight - 2, { align: "center" });
       } else {
@@ -406,9 +408,9 @@ export async function exportGanttToPDF(
     });
 
     // Bar
-    if (hasDates && effStart && effEnd) {
-      const startOffset = differenceInDays(parseISO(effStart), minDate);
-      const dur = differenceInDays(parseISO(effEnd), parseISO(effStart)) + 1;
+    if (hasDates && task.start_date && task.end_date) {
+      const startOffset = differenceInCalendarDays(parseISO(task.start_date), minDate);
+      const dur = differenceInCalendarDays(parseISO(task.end_date), parseISO(task.start_date)) + 1;
       const x = ganttLeft + startOffset * dayWidth;
       const w = Math.max(0.5, dur * dayWidth);
 
@@ -449,13 +451,13 @@ export async function exportGanttToPDF(
     doc.line(todayX, chartTop, todayX, y);
   }
 
-  // Footnote for start dates shifted to the next working day (only if "Inicio" is exported)
-  if (effectiveDateMap.size > 0 && !excluded.has("start")) {
+  // Footnote for starts on non-working days (only if "Inicio" is exported)
+  if (nonWorkingStartIds.size > 0 && !excluded.has("start")) {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(7);
-    doc.setTextColor(...ADJUSTED_ORANGE);
+    doc.setTextColor(...NON_WORKING_ORANGE);
     doc.text(
-      "Inicio en naranja: ajustado al siguiente día hábil (la fecha original caía en fin de semana o feriado)",
+      "Inicio en naranja: la fecha cae en fin de semana o feriado",
       chartLeft,
       Math.min(y + 5, pageHeight - 12)
     );

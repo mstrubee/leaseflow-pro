@@ -14,7 +14,7 @@ import {
   Calendar, FileText, Loader2, ShoppingCart, Eye, EyeOff, FileDown,
   ChevronsDownUp, ChevronsUpDown
 } from "lucide-react";
-import { formatGanttDate, calculateEndDate, calculateStartDate } from "@/lib/ganttDateUtils";
+import { formatGanttDate, calculateDuration, calculateEndDate, calculateStartDate, computeEffectiveDatesMap } from "@/lib/ganttDateUtils";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
 import { supabase } from "@/integrations/supabase/client";
@@ -103,15 +103,19 @@ export function GanttTaskTree({
 
   // Fecha de inicio/término de TODO el cronograma (rollup de las raíces) para
   // la fila-resumen no editable de arriba (showSummaryRow).
+  // Parent rows show dates rolled up from their children, same as the Gantt chart and PDF.
+  const effectiveDates = useMemo(() => computeEffectiveDatesMap(allTasks), [allTasks]);
+
   const { overallStart, overallEnd } = useMemo(() => {
     let minStart: string | null = null;
     let maxEnd: string | null = null;
     for (const t of tasks) {
-      if (t.start_date && (!minStart || t.start_date < minStart)) minStart = t.start_date;
-      if (t.end_date && (!maxEnd || t.end_date > maxEnd)) maxEnd = t.end_date;
+      const { start, end } = effectiveDates.get(t.id) ?? { start: t.start_date, end: t.end_date };
+      if (start && (!minStart || start < minStart)) minStart = start;
+      if (end && (!maxEnd || end > maxEnd)) maxEnd = end;
     }
     return { overallStart: minStart, overallEnd: maxEnd };
-  }, [tasks]);
+  }, [tasks, effectiveDates]);
 
   const [expandedTasks, setExpandedTasks] = useState<Set<string>>(() => new Set());
   const didInitRef = useRef(false);
@@ -299,6 +303,8 @@ export function GanttTaskTree({
     const isDiscarded = task.status === "discarded";
 
     const isExpanded = expandedTasks.has(task.id);
+    const { start, end } = effectiveDates.get(task.id) ?? { start: task.start_date, end: task.end_date };
+    const parentDuration = start && end ? `${calculateDuration(start, end, "calendar", [])} días corr.` : "—";
     return (
       <div key={task.id}>
         <Collapsible open={isExpanded} onOpenChange={() => toggleExpand(task.id)}>
@@ -332,10 +338,12 @@ export function GanttTaskTree({
               <div className="flex items-center gap-3 text-xs text-muted-foreground mt-1">
                 <span className="flex items-center gap-1">
                   <Calendar className="h-3 w-3" />
-                  {formatGanttDate(task.start_date)} - {formatGanttDate(task.end_date)}
+                  {formatGanttDate(start)} - {formatGanttDate(end)}
                 </span>
-                <span className={task.duration_days === 0 ? "text-amber-600 font-medium" : undefined}>
-                  {task.duration_days === 0
+                <span className={!hasChildren && task.duration_days === 0 ? "text-amber-600 font-medium" : undefined}>
+                  {hasChildren
+                    ? parentDuration
+                    : task.duration_days === 0
                     ? "Sin plazo (no consume tiempo)"
                     : `${task.duration_days} días ${task.duration_type === "business" ? "háb." : "corr."}`}
                 </span>
