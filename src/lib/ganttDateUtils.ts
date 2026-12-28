@@ -1,4 +1,4 @@
-import { addDays, isWeekend, format, parseISO, differenceInDays } from "date-fns";
+import { addDays, isWeekend, format, parseISO, differenceInDays, addMonths, startOfMonth } from "date-fns";
 
 export interface Holiday {
   date: string;
@@ -52,11 +52,15 @@ export function calculateEndDate(
   holidays: Holiday[]
 ): Date {
   const start = typeof startDate === "string" ? parseISO(startDate) : startDate;
-  
+  // Plazo 0 = la línea no consume tiempo: término = inicio (mismo día).
+  // Sin este resguardo, durationDays-1 quedaría negativo y movería la
+  // fecha hacia atrás en vez de dejarla fija.
+  const offset = durationDays > 0 ? durationDays - 1 : 0;
+
   if (durationType === "business") {
-    return addBusinessDays(start, durationDays - 1, holidays);
+    return addBusinessDays(start, offset, holidays);
   } else {
-    return addDays(start, durationDays - 1);
+    return addDays(start, offset);
   }
 }
 
@@ -70,11 +74,13 @@ export function calculateStartDate(
   holidays: Holiday[]
 ): Date {
   const end = typeof endDate === "string" ? parseISO(endDate) : endDate;
-  
+  // Plazo 0 = la línea no consume tiempo: inicio = término (mismo día).
+  const offset = durationDays > 0 ? durationDays - 1 : 0;
+
   if (durationType === "business") {
-    return addBusinessDays(end, -(durationDays - 1), holidays);
+    return addBusinessDays(end, -offset, holidays);
   } else {
-    return addDays(end, -(durationDays - 1));
+    return addDays(end, -offset);
   }
 }
 
@@ -127,27 +133,61 @@ export function applyLag(
   }
 }
 
-export interface EffectiveDates {
-  start: string | null;
-  end: string | null;
+/**
+ * Enésimo día hábil de un mes, contando desde el día 1 (n=1 -> primer día hábil).
+ */
+export function nthBusinessDayOfMonth(monthStart: Date, n: number, holidays: Holiday[]): Date {
+  let d = startOfMonth(monthStart);
+  let count = 0;
+  // Tope defensivo: un mes nunca tiene más de ~31 días hábiles, así que 60
+  // iteraciones alcanzan de sobra incluso con un n absurdamente alto.
+  for (let i = 0; i < 60; i++) {
+    if (isBusinessDay(d, holidays)) {
+      count++;
+      if (count >= n) return d;
+    }
+    d = addDays(d, 1);
+  }
+  return d;
+}
+
+/**
+ * Regla de "traslado al mes siguiente" para dependencias de Gantt: si la
+ * predecesora termina después del día `thresholdDay` de su mes, la
+ * dependiente pasa al día hábil `landingBusinessDay` del mes SIGUIENTE al
+ * de término. Si no se supera el umbral, retorna null (no aplica -- se usa
+ * el cálculo normal de lag).
+ */
+export function applyCarryOverRule(
+  predecessorEndDate: Date,
+  thresholdDay: number,
+  landingBusinessDay: number,
+  holidays: Holiday[]
+): Date | null {
+  if (predecessorEndDate.getDate() <= thresholdDay) return null;
+  const nextMonthStart = startOfMonth(addMonths(predecessorEndDate, 1));
+  return nthBusinessDayOfMonth(nextMonthStart, landingBusinessDay, holidays);
+}
+
+export interface EffectiveDatesTask {
+  id: string;
+  parent_id: string | null;
+  start_date: string | null;
+  end_date: string | null;
 }
 
 /**
  * Calcula las fechas EFECTIVAS de cada tarea: una hoja usa sus propias fechas;
- * una tarea madre refleja el mínimo inicio y máximo término de sus descendientes
- * (recursivo). Garantiza que la madre siempre refleje a sus hijas aunque el valor
- * guardado esté desactualizado. Toda vista o exportación que muestre fechas de
- * tareas madre debe usar esto y no start_date/end_date directamente.
+ * una tarea madre refleja el mínimo inicio y máximo término de sus
+ * descendientes (recursivo). Misma lógica que usa el Gantt editable
+ * (getEffectiveDates en GanttChart.tsx) y los reportes (GanttReportsSection),
+ * centralizada acá para que cualquier vista que necesite fechas de un
+ * cronograma (ej. /capex) use exactamente el mismo cálculo.
  */
 export function computeEffectiveDatesMap(
-  tasks: Array<{
-    id: string;
-    parent_id: string | null;
-    start_date: string | null;
-    end_date: string | null;
-  }>
-): Map<string, EffectiveDates> {
-  const childrenByParent = new Map<string, typeof tasks>();
+  tasks: EffectiveDatesTask[]
+): Map<string, { start: string | null; end: string | null }> {
+  const childrenByParent = new Map<string, EffectiveDatesTask[]>();
   tasks.forEach((t) => {
     if (t.parent_id) {
       const arr = childrenByParent.get(t.parent_id) || [];
@@ -155,8 +195,8 @@ export function computeEffectiveDatesMap(
       childrenByParent.set(t.parent_id, arr);
     }
   });
-  const memo = new Map<string, EffectiveDates>();
-  const compute = (task: (typeof tasks)[number]): EffectiveDates => {
+  const memo = new Map<string, { start: string | null; end: string | null }>();
+  const compute = (task: EffectiveDatesTask): { start: string | null; end: string | null } => {
     const cached = memo.get(task.id);
     if (cached) return cached;
     const kids = childrenByParent.get(task.id) || [];
@@ -175,75 +215,6 @@ export function computeEffectiveDatesMap(
     const r = { start: minStart, end: maxEnd };
     memo.set(task.id, r);
     return r;
-  };
-  tasks.forEach((t) => compute(t));
-  return memo;
-}
-
-/**
- * Auto-progress (0-100) based on today's date vs task start/end
- */
-export function computeAutoProgress(task: {
-  start_date: string | null;
-  end_date: string | null;
-}): number {
-  if (!task.start_date || !task.end_date) return 0;
-  const start = parseISO(task.start_date).getTime();
-  const end = parseISO(task.end_date).getTime();
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const now = today.getTime();
-  if (now <= start) return 0;
-  if (now >= end) return 100;
-  const total = end - start;
-  if (total <= 0) return 0;
-  return Math.round(((now - start) / total) * 100);
-}
-
-/**
- * Progreso EFECTIVO de cada tarea: una hoja usa su progreso manual (> 0) o, si no
- * tiene, el automático según la fecha de hoy; una tarea madre muestra el promedio
- * de sus hijas ponderado por duración (recursivo). Toda vista o exportación que
- * muestre progreso debe usar esto y no task.progress directamente.
- */
-export function computeEffectiveProgressMap(
-  tasks: Array<{
-    id: string;
-    parent_id: string | null;
-    start_date: string | null;
-    end_date: string | null;
-    duration_days: number;
-    progress: number | null;
-  }>
-): Map<string, number> {
-  const childrenByParent = new Map<string, typeof tasks>();
-  tasks.forEach((t) => {
-    if (t.parent_id) {
-      const arr = childrenByParent.get(t.parent_id) || [];
-      arr.push(t);
-      childrenByParent.set(t.parent_id, arr);
-    }
-  });
-  const memo = new Map<string, number>();
-  const compute = (task: (typeof tasks)[number]): number => {
-    const cached = memo.get(task.id);
-    if (cached !== undefined) return cached;
-    const kids = childrenByParent.get(task.id) || [];
-    let result: number;
-    if (kids.length === 0) {
-      result = task.progress && task.progress > 0 ? task.progress : computeAutoProgress(task);
-    } else {
-      let totalWeight = 0;
-      let acc = 0;
-      for (const c of kids) {
-        const weight = c.duration_days && c.duration_days > 0 ? c.duration_days : 1;
-        totalWeight += weight;
-        acc += weight * compute(c);
-      }
-      result = Math.round(acc / totalWeight);
-    }
-    memo.set(task.id, result);
-    return result;
   };
   tasks.forEach((t) => compute(t));
   return memo;
