@@ -106,6 +106,7 @@ import { CapexOCRequiredDialog } from "@/components/budget/CapexOCRequiredDialog
 import { useBudgetProgressStatuses } from "@/hooks/useBudgetProgressStatuses";
 import { fetchQuotationFile } from "@/lib/ocRequestQuotation";
 import { loadApprovedCapexLines } from "@/lib/approvedCapexLines";
+import { chunkArray, fetchAllPages } from "@/lib/supabasePaging";
 import { OCRequiredGroupDetail } from "@/components/budget/OCRequiredGroupDetail";
 import { loadSolicitudesByQuotation, loadContractCebe, type OCRequiredGroupSolicitud } from "@/lib/ocRequiredGroups";
 import { buildPrefillDraftFromGroup } from "@/lib/ocRequiredDraft";
@@ -395,7 +396,11 @@ const PurchaseOrdersDashboard = () => {
   const [contracts, setContracts] = useState<Contract[]>([]);
   const [opexCategories, setOpexCategories] = useState<OpexCategory[]>([]);
   const [suppliers, setSuppliers] = useState<{ id: string; name: string; is_generic: boolean }[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Una bandera por pestaña: cada una se muestra apenas llegan sus datos.
+  const [loadingOrders, setLoadingOrders] = useState(true);
+  const [loadingRequests, setLoadingRequests] = useState(true);
+  const [loadingRequired, setLoadingRequired] = useState(true);
+  const [loadingSolicita, setLoadingSolicita] = useState(true);
   const [activeTab, setActiveTab] = useState("oc");
 
   // Edit dialog for OC requests
@@ -590,306 +595,389 @@ const PurchaseOrdersDashboard = () => {
     }
   }, []);
 
-  const loadData = async () => {
-    setLoading(true);
-    try {
-      // Load contracts
-      const { data: contractsData } = await supabase
-        .from("contracts")
-        .select("id, name, contract_companies(companies(name))")
-        .is("deleted_at", null)
-        .order("name");
-      setContracts((contractsData || []).map((c: any) => ({
-        id: c.id,
-        name: c.name,
-        company_names: getCompanyNames(c.contract_companies),
-      })));
+  // Todas las filas de una consulta (paginada). Si falla, avisa y devuelve lo que haya.
+  const fetchRows = async (
+    build: (from: number, to: number) => PromiseLike<{ data: any[] | null; error: any }>
+  ): Promise<any[]> => {
+    const { data, error } = await fetchAllPages(build);
+    if (error) {
+      console.error("Error loading data:", error);
+      toast.error("Algunos datos no se pudieron cargar. Recarga la página.", { id: "po-load-error" });
+    }
+    return data;
+  };
 
-      // Load OPEX categories
-      const { data: categoriesData } = await supabase
-        .from("opex_categories")
-        .select("id, name, is_active, valid_from_year, valid_to_year")
-        .eq("is_active", true)
-        .order("display_order");
-      setOpexCategories(categoriesData || []);
+  // Catálogos que usan las pestañas (nombres de local, empresas, filtros, diálogos).
+  const loadCatalogs = async () => {
+    const [contractsData, categoriesData, suppliersData, contractCompaniesData] = await Promise.all([
+      fetchRows((from, to) =>
+        supabase
+          .from("contracts")
+          .select("id, name, contract_companies(companies(name))")
+          .is("deleted_at", null)
+          .order("name")
+          .order("id")
+          .range(from, to)
+      ),
+      fetchRows((from, to) =>
+        supabase
+          .from("opex_categories")
+          .select("id, name, is_active, valid_from_year, valid_to_year")
+          .eq("is_active", true)
+          .order("display_order")
+          .order("id")
+          .range(from, to)
+      ),
+      // For the searchable supplier selector in the edit dialog
+      fetchRows((from, to) =>
+        supabase
+          .from("suppliers")
+          .select("id, name, is_generic")
+          .order("name", { ascending: true })
+          .order("id")
+          .range(from, to)
+      ),
+      fetchRows((from, to) =>
+        supabase.from("contract_companies").select("contract_id, companies(name)").order("id").range(from, to)
+      ),
+    ]);
 
-      // Load suppliers (for the searchable supplier selector in the edit dialog)
-      const { data: suppliersData } = await supabase
-        .from("suppliers")
-        .select("id, name, is_generic")
-        .order("name", { ascending: true });
-      setSuppliers(suppliersData || []);
+    setContracts(contractsData.map((c: any) => ({
+      id: c.id,
+      name: c.name,
+      company_names: getCompanyNames(c.contract_companies),
+    })));
+    setOpexCategories(categoriesData);
+    setSuppliers(suppliersData);
 
-      // Load contract-company relationships
-      const { data: contractCompaniesData } = await supabase
-        .from("contract_companies")
-        .select("contract_id, companies(name)");
-      
-      const companyMap = new Map<string, string>();
-      (contractCompaniesData || []).forEach((cc: any) => {
-        if (cc.companies?.name) {
-          companyMap.set(cc.contract_id, cc.companies.name);
-        }
-      });
-      setContractCompanyMap(companyMap);
-
-      // Load purchase orders with related data and invoices
-      const { data: ordersData } = await supabase
-        .from("purchase_orders")
-        .select(`
-          id,
-          order_number,
-          description,
-          amount_uf,
-          amount_clp,
-          input_currency,
-          uf_value_at_entry,
-          status,
-          budget_classification,
-          created_at,
-          order_date,
-          year,
-          contract_id,
-          budget_line_id,
-          opex_category_id,
-          supplier_name,
-          is_multi_contract,
-          import_batch_id,
-          attachment_url,
-          contracts!inner(name),
-          budget_lines(name),
-          opex_categories(name),
-          invoices(id, invoice_number, invoice_date, amount_uf, amount_clp, uf_value_at_entry, reception_status, deleted_at, attachment_url)
-        `)
-        .is("deleted_at", null)
-        .order("created_at", { ascending: false });
-
-      // Load multi-contract allocations for purchase orders
-      const { data: orderAllocationsData } = await supabase
-        .from("purchase_order_contract_allocations")
-        .select("purchase_order_id, contract_id, amount_uf, amount_clp, contracts(name)");
-
-      const orderAllocationsMap = new Map<string, ContractAllocation[]>();
-      (orderAllocationsData || []).forEach((alloc: any) => {
-        const existing = orderAllocationsMap.get(alloc.purchase_order_id) || [];
-        existing.push({
-          contract_id: alloc.contract_id,
-          contract_name: alloc.contracts?.name || "Sin nombre",
-          amount_uf: alloc.amount_uf || 0,
-          amount_clp: alloc.amount_clp || 0,
-        });
-        orderAllocationsMap.set(alloc.purchase_order_id, existing);
-      });
-
-      const processedOrders = (ordersData || []).map((order: any) => {
-        const validInvoices = (order.invoices || []).filter((inv: any) => !inv.deleted_at);
-        return {
-          ...order,
-          contract_name: order.contracts?.name || "Sin contrato",
-          budget_line_name: order.budget_lines?.name || null,
-          opex_category_name: order.opex_categories?.name || null,
-          invoices: validInvoices,
-          invoices_count: validInvoices.length,
-          invoices_total: validInvoices.reduce((sum: number, inv: any) => sum + (inv.amount_uf || 0), 0),
-          invoices_total_clp: validInvoices.reduce((sum: number, inv: any) => {
-            const clp = inv.amount_clp ?? (inv.amount_uf || 0) * (inv.uf_value_at_entry || ufValue);
-            return sum + clp;
-          }, 0),
-          allocations: orderAllocationsMap.get(order.id) || [],
-        };
-      });
-
-      setOrders(processedOrders);
-
-      // Load credit notes for all invoices
-      const { data: creditNotesData } = await supabase
-        .from("credit_notes")
-        .select("id, credit_note_number, amount_uf, invoice_id, purchase_order_id")
-        .is("deleted_at", null);
-
-      const creditNotesMap = new Map<string, { id: string; credit_note_number: string; amount_uf: number; invoice_id: string; }[]>();
-      (creditNotesData || []).forEach((cn: any) => {
-        const existing = creditNotesMap.get(cn.purchase_order_id) || [];
-        existing.push({
-          id: cn.id,
-          credit_note_number: cn.credit_note_number,
-          amount_uf: cn.amount_uf,
-          invoice_id: cn.invoice_id,
-        });
-        creditNotesMap.set(cn.purchase_order_id, existing);
-      });
-      setCreditNotes(creditNotesMap);
-
-      // Load OC requests
-      const { data: requestsData } = await supabase
-        .from("oc_requests")
-        .select("*")
-        .order("created_at", { ascending: false });
-
-      // Load multi-contract allocations for requests
-      const { data: requestAllocationsData } = await supabase
-        .from("oc_request_contract_allocations")
-        .select("oc_request_id, contract_id, amount_uf, amount_clp, contracts(name)");
-
-      const requestAllocationsMap = new Map<string, ContractAllocation[]>();
-      (requestAllocationsData || []).forEach((alloc: any) => {
-        const existing = requestAllocationsMap.get(alloc.oc_request_id) || [];
-        existing.push({
-          contract_id: alloc.contract_id,
-          contract_name: alloc.contracts?.name || "Sin nombre",
-          amount_uf: alloc.amount_uf || 0,
-          amount_clp: alloc.amount_clp || 0,
-        });
-        requestAllocationsMap.set(alloc.oc_request_id, existing);
-      });
-
-      const processedRequests = (requestsData || []).map((req: any) => ({
-        ...req,
-        allocations: requestAllocationsMap.get(req.id) || [],
-      }));
-
-      setOcRequests(processedRequests as unknown as OCRequest[]);
-
-      // Load CAPEX budgets assigned by admin (from contract_budgets table)
-      const { data: capexBudgetsData } = await supabase
-        .from("contract_budgets")
-        .select("id, contract_id, amount_uf, year, contracts(name)")
-        .eq("budget_type", "capex")
-        .gt("amount_uf", 0);
-
-      const processedCapexBudgets = (capexBudgetsData || []).map((budget: any) => ({
-        budget_id: budget.id,
-        contract_id: budget.contract_id,
-        contract_name: budget.contracts?.name || "Sin contrato",
-        amount_uf: budget.amount_uf || 0,
-        year: budget.year,
-      }));
-      setCapexBudgets(processedCapexBudgets);
-
-      // Load "OC Requeridas" (requerimientos de OC) -- oc_quotations agrupadas
-      // por quotation_number, igual que en OCRequiredList.tsx pero sin filtrar
-      // por contrato (esta vista es cross-contrato).
-      const { data: quotationsData } = await supabase
-        .from("oc_quotations")
-        .select("*")
-        .order("quotation_date", { ascending: false });
-      const quotationRows = (quotationsData || []) as any[];
-
-      if (quotationRows.length > 0) {
-        const lineIds = [...new Set(quotationRows.map((r) => r.budget_line_id))];
-        const { data: linesData } = await supabase
-          .from("budget_lines")
-          .select("id, status")
-          .in("id", lineIds);
-        const statusByLine = new Map((linesData || []).map((l: any) => [l.id, l.status as string]));
-
-        const quotationNumbers = [...new Set(quotationRows.map((r) => r.quotation_number))];
-        const solicitudesByNumber = await loadSolicitudesByQuotation(quotationNumbers);
-
-        const groupsByNumber = new Map<string, OCRequiredGroup>();
-        for (const r of quotationRows) {
-          let group = groupsByNumber.get(r.quotation_number);
-          if (!group) {
-            group = {
-              quotationNumber: r.quotation_number,
-              contractId: r.contract_id,
-              projectName: r.project_name,
-              quotationDate: r.quotation_date,
-              amountClp: r.amount_clp || 0,
-              amountUf: r.amount_uf || 0,
-              filePath: r.file_path,
-              fileName: r.file_name,
-              storagePath: r.storage_path ?? null,
-              lines: [],
-              converted: solicitudesByNumber.has(r.quotation_number),
-              solicitudes: solicitudesByNumber.get(r.quotation_number) ?? [],
-              supplierId: r.supplier_id ?? null,
-              supplierName: r.supplier_name ?? null,
-            };
-            groupsByNumber.set(r.quotation_number, group);
-          }
-          group.lines.push({
-            budgetLineId: r.budget_line_id,
-            lineName: r.line_name,
-            amountUf: Number(r.amount_uf) || 0,
-            status: statusByLine.get(r.budget_line_id) || "no_autorizado",
-          });
-        }
-        setOcRequiredGroups(Array.from(groupsByNumber.values()));
-      } else {
-        setOcRequiredGroups([]);
+    const companyMap = new Map<string, string>();
+    contractCompaniesData.forEach((cc: any) => {
+      if (cc.companies?.name) {
+        companyMap.set(cc.contract_id, cc.companies.name);
       }
+    });
+    setContractCompanyMap(companyMap);
+  };
 
-      // Load "Solicita Autorización" (líneas CAPEX/OPEX pidiendo autorización,
-      // + Aprobadas + Observadas -- ver pestaña homónima). Cross-contrato, igual
-      // que Requerimientos de OC arriba.
-      //  - Aprobadas CAPEX: líneas "Autorizado" que PROVIENEN de una aprobación desde
-      //    Pendientes (lo prueba budget_lines_audit: pasaron de solicita_autorizar a
-      //    autorizado), sin límite de fecha, y que aún no pasaron a la etapa de OC:
-      //    sin Requerimiento de OC definitivo (estado "OC Requerida"; el guardado
-      //    temporal las deja en "Cotizado" y NO cuenta) y sin OC ni Solicitud de OC
-      //    asociada. Ver loadApprovedCapexLines.
-      //  - Aprobadas OPEX: solo las autorizadas hace menos de 24hs (no tienen flujo de
-      //    requerimiento, así que no pueden "salir" de otra manera).
-      const authorizedCutoffIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  // Órdenes de compra, con sus facturas, notas de crédito y reparto por local.
+  const loadOrders = async () => {
+    const [ordersData, orderAllocationsData, creditNotesData] = await Promise.all([
+      fetchRows((from, to) =>
+        supabase
+          .from("purchase_orders")
+          .select(`
+            id,
+            order_number,
+            description,
+            amount_uf,
+            amount_clp,
+            input_currency,
+            uf_value_at_entry,
+            status,
+            budget_classification,
+            created_at,
+            order_date,
+            year,
+            contract_id,
+            budget_line_id,
+            opex_category_id,
+            supplier_name,
+            is_multi_contract,
+            import_batch_id,
+            attachment_url,
+            contracts!inner(name),
+            budget_lines(name),
+            opex_categories(name),
+            invoices(id, invoice_number, invoice_date, amount_uf, amount_clp, uf_value_at_entry, reception_status, deleted_at, attachment_url)
+          `)
+          .is("deleted_at", null)
+          .order("created_at", { ascending: false })
+          .order("id")
+          .range(from, to)
+      ),
+      fetchRows((from, to) =>
+        supabase
+          .from("purchase_order_contract_allocations")
+          .select("purchase_order_id, contract_id, amount_uf, amount_clp, contracts(name)")
+          .order("id")
+          .range(from, to)
+      ),
+      fetchRows((from, to) =>
+        supabase
+          .from("credit_notes")
+          .select("id, credit_note_number, amount_uf, invoice_id, purchase_order_id")
+          .is("deleted_at", null)
+          .order("id")
+          .range(from, to)
+      ),
+    ]);
 
-      // select("*") y no una lista de columnas en Pendientes/Observadas: así no
-      // fallan si las columnas rejected_* de la migración aún no existen.
-      const [{ data: pendingLinesData, error: pendingLinesError }, { data: approvedOpexData, error: approvedOpexError }, { data: observedLinesData, error: observedLinesError }, approvedCapexLeaves] = await Promise.all([
+    const orderAllocationsMap = new Map<string, ContractAllocation[]>();
+    orderAllocationsData.forEach((alloc: any) => {
+      const existing = orderAllocationsMap.get(alloc.purchase_order_id) || [];
+      existing.push({
+        contract_id: alloc.contract_id,
+        contract_name: alloc.contracts?.name || "Sin nombre",
+        amount_uf: alloc.amount_uf || 0,
+        amount_clp: alloc.amount_clp || 0,
+      });
+      orderAllocationsMap.set(alloc.purchase_order_id, existing);
+    });
+
+    const processedOrders = ordersData.map((order: any) => {
+      const validInvoices = (order.invoices || []).filter((inv: any) => !inv.deleted_at);
+      return {
+        ...order,
+        contract_name: order.contracts?.name || "Sin contrato",
+        budget_line_name: order.budget_lines?.name || null,
+        opex_category_name: order.opex_categories?.name || null,
+        invoices: validInvoices,
+        invoices_count: validInvoices.length,
+        invoices_total: validInvoices.reduce((sum: number, inv: any) => sum + (inv.amount_uf || 0), 0),
+        invoices_total_clp: validInvoices.reduce((sum: number, inv: any) => {
+          const clp = inv.amount_clp ?? (inv.amount_uf || 0) * (inv.uf_value_at_entry || ufValue);
+          return sum + clp;
+        }, 0),
+        allocations: orderAllocationsMap.get(order.id) || [],
+      };
+    });
+
+    const creditNotesMap = new Map<string, { id: string; credit_note_number: string; amount_uf: number; invoice_id: string; }[]>();
+    creditNotesData.forEach((cn: any) => {
+      const existing = creditNotesMap.get(cn.purchase_order_id) || [];
+      existing.push({
+        id: cn.id,
+        credit_note_number: cn.credit_note_number,
+        amount_uf: cn.amount_uf,
+        invoice_id: cn.invoice_id,
+      });
+      creditNotesMap.set(cn.purchase_order_id, existing);
+    });
+
+    setOrders(processedOrders);
+    setCreditNotes(creditNotesMap);
+  };
+
+  // Solicitudes de OC, más los presupuestos CAPEX que alimentan las tarjetas.
+  const loadRequests = async () => {
+    const [requestsData, requestAllocationsData, capexBudgetsData] = await Promise.all([
+      fetchRows((from, to) =>
+        supabase.from("oc_requests").select("*").order("created_at", { ascending: false }).order("id").range(from, to)
+      ),
+      fetchRows((from, to) =>
+        supabase
+          .from("oc_request_contract_allocations")
+          .select("oc_request_id, contract_id, amount_uf, amount_clp, contracts(name)")
+          .order("id")
+          .range(from, to)
+      ),
+      // CAPEX budgets assigned by admin (from contract_budgets table)
+      fetchRows((from, to) =>
+        supabase
+          .from("contract_budgets")
+          .select("id, contract_id, amount_uf, year, contracts(name)")
+          .eq("budget_type", "capex")
+          .gt("amount_uf", 0)
+          .order("id")
+          .range(from, to)
+      ),
+    ]);
+
+    const requestAllocationsMap = new Map<string, ContractAllocation[]>();
+    requestAllocationsData.forEach((alloc: any) => {
+      const existing = requestAllocationsMap.get(alloc.oc_request_id) || [];
+      existing.push({
+        contract_id: alloc.contract_id,
+        contract_name: alloc.contracts?.name || "Sin nombre",
+        amount_uf: alloc.amount_uf || 0,
+        amount_clp: alloc.amount_clp || 0,
+      });
+      requestAllocationsMap.set(alloc.oc_request_id, existing);
+    });
+
+    const processedRequests = requestsData.map((req: any) => ({
+      ...req,
+      allocations: requestAllocationsMap.get(req.id) || [],
+    }));
+    setOcRequests(processedRequests as unknown as OCRequest[]);
+
+    setCapexBudgets(capexBudgetsData.map((budget: any) => ({
+      budget_id: budget.id,
+      contract_id: budget.contract_id,
+      contract_name: budget.contracts?.name || "Sin contrato",
+      amount_uf: budget.amount_uf || 0,
+      year: budget.year,
+    })));
+  };
+
+  // "OC Requeridas" (requerimientos de OC) -- oc_quotations agrupadas por
+  // quotation_number, igual que en OCRequiredList.tsx pero sin filtrar por
+  // contrato (esta vista es cross-contrato).
+  const loadRequired = async () => {
+    const quotationRows = await fetchRows((from, to) =>
+      supabase.from("oc_quotations").select("*").order("quotation_date", { ascending: false }).order("id").range(from, to)
+    );
+    if (quotationRows.length === 0) {
+      setOcRequiredGroups([]);
+      return;
+    }
+
+    const lineIds = [...new Set(quotationRows.map((r) => r.budget_line_id))] as string[];
+    const quotationNumbers = [...new Set(quotationRows.map((r) => r.quotation_number))] as string[];
+    const [lineChunks, solicitudesByNumber] = await Promise.all([
+      Promise.all(
+        chunkArray(lineIds, 100).map((ids) =>
+          fetchRows((from, to) =>
+            supabase.from("budget_lines").select("id, status").in("id", ids).order("id").range(from, to)
+          )
+        )
+      ),
+      loadSolicitudesByQuotation(quotationNumbers),
+    ]);
+    const statusByLine = new Map(lineChunks.flat().map((l: any) => [l.id, l.status as string]));
+
+    const groupsByNumber = new Map<string, OCRequiredGroup>();
+    for (const r of quotationRows) {
+      let group = groupsByNumber.get(r.quotation_number);
+      if (!group) {
+        group = {
+          quotationNumber: r.quotation_number,
+          contractId: r.contract_id,
+          projectName: r.project_name,
+          quotationDate: r.quotation_date,
+          amountClp: r.amount_clp || 0,
+          amountUf: r.amount_uf || 0,
+          filePath: r.file_path,
+          fileName: r.file_name,
+          storagePath: r.storage_path ?? null,
+          lines: [],
+          converted: solicitudesByNumber.has(r.quotation_number),
+          solicitudes: solicitudesByNumber.get(r.quotation_number) ?? [],
+          supplierId: r.supplier_id ?? null,
+          supplierName: r.supplier_name ?? null,
+        };
+        groupsByNumber.set(r.quotation_number, group);
+      }
+      group.lines.push({
+        budgetLineId: r.budget_line_id,
+        lineName: r.line_name,
+        amountUf: Number(r.amount_uf) || 0,
+        status: statusByLine.get(r.budget_line_id) || "no_autorizado",
+      });
+    }
+    setOcRequiredGroups(Array.from(groupsByNumber.values()));
+  };
+
+  const loadSolicita = async () => {
+    // Load "Solicita Autorización" (líneas CAPEX/OPEX pidiendo autorización,
+    // + Aprobadas + Observadas -- ver pestaña homónima). Cross-contrato, igual
+    // que Requerimientos de OC arriba.
+    //  - Aprobadas CAPEX: líneas "Autorizado" que PROVIENEN de una aprobación desde
+    //    Pendientes (lo prueba budget_lines_audit: pasaron de solicita_autorizar a
+    //    autorizado), sin límite de fecha, y que aún no pasaron a la etapa de OC:
+    //    sin Requerimiento de OC definitivo (estado "OC Requerida"; el guardado
+    //    temporal las deja en "Cotizado" y NO cuenta) y sin OC ni Solicitud de OC
+    //    asociada. Ver loadApprovedCapexLines.
+    //  - Aprobadas OPEX: solo las autorizadas hace menos de 24hs (no tienen flujo de
+    //    requerimiento, así que no pueden "salir" de otra manera).
+    const authorizedCutoffIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+
+    // select("*") y no una lista de columnas en Pendientes/Observadas: así no
+    // fallan si las columnas rejected_* de la migración aún no existen.
+    const [{ data: pendingLinesData, error: pendingLinesError }, { data: approvedOpexData, error: approvedOpexError }, { data: observedLinesData, error: observedLinesError }, approvedCapexLeaves] = await Promise.all([
+      fetchAllPages((from, to) =>
         supabase
           .from("budget_lines")
           .select("*, contract_budgets!inner(contract_id, year, budget_type)")
           .is("deleted_at", null)
-          .eq("status", "solicita_autorizar"),
+          .eq("status", "solicita_autorizar")
+          .order("id")
+          .range(from, to)
+      ),
+      fetchAllPages((from, to) =>
         supabase
           .from("budget_lines")
           .select("*, contract_budgets!inner(contract_id, year, budget_type)")
           .is("deleted_at", null)
           .eq("status", "autorizado")
           .eq("contract_budgets.budget_type", "opex")
-          .gte("authorized_at", authorizedCutoffIso),
-        // Observadas: solicitudes rechazadas por un admin (vuelven a "No Autorizado"
-        // con la marca rejected_at) -- siguen en este listado hasta que se vuelvan
-        // a solicitar o se autoricen.
+          .gte("authorized_at", authorizedCutoffIso)
+          .order("id")
+          .range(from, to)
+      ),
+      // Observadas: solicitudes rechazadas por un admin (vuelven a "No Autorizado"
+      // con la marca rejected_at) -- siguen en este listado hasta que se vuelvan
+      // a solicitar o se autoricen.
+      fetchAllPages((from, to) =>
         supabase
           .from("budget_lines")
           .select("*, contract_budgets!inner(contract_id, year, budget_type)")
           .is("deleted_at", null)
           .eq("status", "no_autorizado")
-          .not("rejected_at", "is", null),
-        loadApprovedCapexLines(),
-      ]);
-      if (pendingLinesError) console.error("Error loading solicita_autorizar lines:", pendingLinesError);
-      if (approvedOpexError) console.error("Error loading recently approved OPEX lines:", approvedOpexError);
-      if (observedLinesError) console.error("Error loading observed lines:", observedLinesError);
+          .not("rejected_at", "is", null)
+          .order("id")
+          .range(from, to)
+      ),
+      loadApprovedCapexLines(),
+    ]);
+    if (pendingLinesError) console.error("Error loading solicita_autorizar lines:", pendingLinesError);
+    if (approvedOpexError) console.error("Error loading recently approved OPEX lines:", approvedOpexError);
+    if (observedLinesError) console.error("Error loading observed lines:", observedLinesError);
 
-      const solicitaRows = [...(pendingLinesData || []), ...approvedCapexLeaves, ...(approvedOpexData || []), ...(observedLinesData || [])];
-      setSolicitaLines(
-        solicitaRows.map((r: any) => ({
-          id: r.id,
-          name: r.name,
-          amount_uf: r.amount_uf || 0,
-          status: r.status,
-          authorized_at: r.authorized_at,
-          rejected_at: r.rejected_at ?? null,
-          rejection_note: r.rejection_note ?? null,
-          quotation_file_url: r.quotation_file_url ?? null,
-          quotation_file_name: r.quotation_file_name ?? null,
-          quotation_storage_path: r.quotation_storage_path ?? null,
-          currency: r.currency ?? null,
-          supplier_id: r.supplier_id ?? null,
-          supplier_name: r.supplier_name ?? null,
-          budget_id: r.budget_id,
-          contract_id: r.contract_budgets?.contract_id,
-          year: r.contract_budgets?.year,
-          budget_type: r.contract_budgets?.budget_type,
-        }))
-      );
-    } catch (error) {
-      console.error("Error loading data:", error);
-    } finally {
-      setLoading(false);
-    }
+    const solicitaRows = [...(pendingLinesData || []), ...approvedCapexLeaves, ...(approvedOpexData || []), ...(observedLinesData || [])];
+    setSolicitaLines(
+      solicitaRows.map((r: any) => ({
+        id: r.id,
+        name: r.name,
+        amount_uf: r.amount_uf || 0,
+        status: r.status,
+        authorized_at: r.authorized_at,
+        rejected_at: r.rejected_at ?? null,
+        rejection_note: r.rejection_note ?? null,
+        quotation_file_url: r.quotation_file_url ?? null,
+        quotation_file_name: r.quotation_file_name ?? null,
+        quotation_storage_path: r.quotation_storage_path ?? null,
+        currency: r.currency ?? null,
+        supplier_id: r.supplier_id ?? null,
+        supplier_name: r.supplier_name ?? null,
+        budget_id: r.budget_id,
+        contract_id: r.contract_budgets?.contract_id,
+        year: r.contract_budgets?.year,
+        budget_type: r.contract_budgets?.budget_type,
+      }))
+    );
+  };
+
+  const loadData = async () => {
+    setLoadingOrders(true);
+    setLoadingRequests(true);
+    setLoadingRequired(true);
+    setLoadingSolicita(true);
+
+    const runSection = async (task: () => Promise<void>, done?: (loading: boolean) => void) => {
+      try {
+        await task();
+      } catch (error) {
+        console.error("Error loading data:", error);
+        toast.error("Algunos datos no se pudieron cargar. Recarga la página.", { id: "po-load-error" });
+      } finally {
+        done?.(false);
+      }
+    };
+
+    // Todo en paralelo. Cada pestaña espera solo sus datos y los catálogos.
+    const catalogs = runSection(loadCatalogs);
+    const section = (task: () => Promise<void>, done: (loading: boolean) => void) =>
+      runSection(async () => {
+        await Promise.all([task(), catalogs]);
+      }, done);
+
+    await Promise.all([
+      section(loadOrders, setLoadingOrders),
+      section(loadRequests, setLoadingRequests),
+      section(loadRequired, setLoadingRequired),
+      section(loadSolicita, setLoadingSolicita),
+    ]);
   };
 
   // Toggle multi-contract expansion
@@ -3563,7 +3651,7 @@ const PurchaseOrdersDashboard = () => {
             </Card>
 
             {/* Orders List - Grouped by order_number */}
-            {loading ? (
+            {loadingOrders ? (
               <div className="flex items-center justify-center py-12">
                 <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
               </div>
@@ -4609,7 +4697,7 @@ const PurchaseOrdersDashboard = () => {
             </Card>
 
             {/* Requests Table */}
-            {loading ? (
+            {loadingRequests ? (
               <div className="flex items-center justify-center py-12">
                 <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
               </div>
@@ -4929,7 +5017,7 @@ const PurchaseOrdersDashboard = () => {
               </CardContent>
             </Card>
 
-            {loading ? (
+            {loadingRequired ? (
               <div className="flex items-center justify-center py-12">
                 <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
               </div>
@@ -5128,7 +5216,7 @@ const PurchaseOrdersDashboard = () => {
               </CardContent>
             </Card>
 
-            {loading ? (
+            {loadingSolicita ? (
               <div className="flex items-center justify-center py-12">
                 <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
               </div>

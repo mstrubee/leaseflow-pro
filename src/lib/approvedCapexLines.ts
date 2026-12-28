@@ -1,25 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
-
-/** Páginas de 1000: PostgREST devuelve como máximo 1000 filas por consulta. */
-const PAGE_SIZE = 1000;
-async function fetchAllPages(
-  build: (from: number, to: number) => PromiseLike<{ data: any[] | null; error: any }>
-): Promise<{ data: any[]; error: any }> {
-  const all: any[] = [];
-  for (let from = 0; ; from += PAGE_SIZE) {
-    const { data, error } = await build(from, from + PAGE_SIZE - 1);
-    if (error) return { data: all, error };
-    all.push(...(data || []));
-    if (!data || data.length < PAGE_SIZE) break;
-  }
-  return { data: all, error: null };
-}
-
-const chunkArray = <T,>(items: T[], size: number): T[][] => {
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
-  return out;
-};
+import { chunkArray, fetchAllPages } from "@/lib/supabasePaging";
 
 /**
  * Líneas CAPEX de "Aprobadas" (Solicita Autorización). Una línea está ahí si:
@@ -35,23 +15,25 @@ const chunkArray = <T,>(items: T[], size: number): T[][] => {
  * Si se borra un requerimiento, la línea vuelve a cumplir (3) y reaparece.
  */
 export async function loadApprovedCapexLines(): Promise<any[]> {
-  // 1. Ids de líneas aprobadas desde Pendientes.
-  const { data: auditRows, error: auditError } = await fetchAllPages((from, to) =>
-    supabase
-      .from("budget_lines_audit")
-      .select("budget_line_id")
-      .eq("action", "update")
-      .eq("old_values->>status", "solicita_autorizar")
-      .eq("new_values->>status", "autorizado")
-      .order("id")
-      .range(from, to)
-  );
+  // 1. Ids de líneas aprobadas desde Pendientes (y, en paralelo, los estados de avance).
+  const [{ data: auditRows, error: auditError }, { data: statusRows }] = await Promise.all([
+    fetchAllPages((from, to) =>
+      supabase
+        .from("budget_lines_audit")
+        .select("budget_line_id")
+        .eq("action", "update")
+        .eq("old_values->>status", "solicita_autorizar")
+        .eq("new_values->>status", "autorizado")
+        .order("id")
+        .range(from, to)
+    ),
+    (supabase as any).from("budget_line_progress_statuses").select("id, name"),
+  ]);
   if (auditError) console.error("Error loading approval history:", auditError);
   const approvedFromPendingIds = [...new Set(auditRows.map((r) => r.budget_line_id as string))];
   if (approvedFromPendingIds.length === 0) return [];
 
   // Estado "OC Requerida" (requerimiento definitivo).
-  const { data: statusRows } = await (supabase as any).from("budget_line_progress_statuses").select("id, name");
   const ocRequeridaId: string | null =
     ((statusRows || []) as { id: string; name: string }[]).find((st) => st.name.trim().toLowerCase() === "oc requerida")?.id ?? null;
 
