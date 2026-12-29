@@ -1,7 +1,7 @@
 import type ExcelJS from "exceljs";
 import type { BCInputs, BCResult } from "./model";
 import { resolveOcupMesMM } from "./model";
-import { computeBreakEven } from "./breakEven";
+import { rentMonthWeights, spread, sum } from "./monthly";
 
 /**
  * Fórmulas vivas de Ocupación, Canon de Arriendo y Gasto Común + Fondo de
@@ -164,14 +164,23 @@ export function writeCanonGastosOcupacionFormulas(
   if (r.fondoPromocion.some((x) => Math.abs(x) > 0)) res.getCell("C23").value = "Gasto común + Fondo Promoción";
 }
 
+/** Fracción de la renta del año (canon + fondo + gasto común) que se paga en meses previos a la apertura. */
+function rentaAntesDeAbrirPct(r: BCResult, year: number): number {
+  const pesos = rentMonthWeights(r.mesesArr[year], (r.canonTramos[year] || []).flatMap((t) => Array<number>(t.meses).fill(t.ufMes)));
+  const gastoComun = spread(-r.gastoComun[year], pesos.gastoComun);
+  const renta = spread(-(r.canonArr[year] + r.fondoPromocion[year]), pesos.canon).map((c, m) => c + gastoComun[m]);
+  const total = sum(renta);
+  return total > 0 ? sum(renta.slice(0, 12 - r.ventasMes[year].length)) / total : 0;
+}
+
 /**
  * Break even mensual en la hoja "Supuestos" (filas 17 a 24): venta de un mes con
- * la que su EBITDA es 0, promedio de cada año. Fórmulas sobre las filas del
- * Resumen, con la misma definición que computeBreakEven (breakEven.ts), que es
- * la que muestra la pantalla. Único dato pegado (azul, fila 24): qué parte de la
+ * la que su EBITDA es 0, promedio de cada AÑO CALENDARIO. Fórmulas sobre las
+ * filas del Resumen, con la misma definición que computeBreakEven (breakEven.ts);
+ * la pantalla agrupa esos meses por año de operación. Único dato pegado (azul, fila 24): qué parte de la
  * renta del año se paga antes de abrir, que depende de los tramos del contrato.
  */
-export function writeBreakEvenFormulas(sup: ExcelJS.Worksheet, inputs: BCInputs, r: BCResult): void {
+export function writeBreakEvenFormulas(sup: ExcelJS.Worksheet, r: BCResult): void {
   // Celda del Resumen para la columna/fila dada
   const res = (col: string, row: number) => `'Resumen business case'!${col}${row}`;
   // Meses de personal del año: el año 1 está en Resumen!A17; los demás, 12
@@ -206,14 +215,14 @@ export function writeBreakEvenFormulas(sup: ExcelJS.Worksheet, inputs: BCInputs,
   ];
 
   sup.getCell("A24").value = "Parte de la renta del año que se paga antes de abrir";
-  computeBreakEven(inputs, r).years.forEach((y, i) => {
-    const c = sup.getCell(`${YEAR_COLS_SUP[i]}24`);
-    c.value = y.rentaSinVentaPct;
+  YEAR_COLS_SUP.forEach((col, i) => {
+    const c = sup.getCell(`${col}24`);
+    c.value = rentaAntesDeAbrirPct(r, i + 1);
     c.numFmt = FMT_PCT;
     c.font = INPUT_FONT;
   });
 
-  sup.getCell("A17").value = "Break even mensual (venta de un mes con EBITDA = 0)";
+  sup.getCell("A17").value = "Break even mensual por año calendario (venta con holgura 0% / EBITDA = 0)";
   sup.getCell("A17").font = { bold: true };
   for (const { row, label, fmt, bold, formula } of rows) {
     sup.getCell(`A${row}`).value = label;

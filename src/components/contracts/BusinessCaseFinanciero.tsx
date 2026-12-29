@@ -579,7 +579,7 @@ export function BusinessCaseFinanciero({ open, onOpenChange, contractId, contrac
 
             {/* ───────── SUPUESTOS ───────── */}
             <TabsContent value="supuestos" className="space-y-4">
-              <BreakEvenCard inputs={inputs} result={result} />
+              <BreakEvenCard inputs={inputs} config={config} />
 
               <Card
                 title="Contrato"
