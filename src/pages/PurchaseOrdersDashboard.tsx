@@ -104,6 +104,11 @@ import { ConvertOCRequestDialog } from "@/components/budget/ConvertOCRequestDial
 import { OCRequestCreateDialog, type OCRequestPrefillDraft } from "@/components/budget/OCRequestCreateDialog";
 import { CapexOCRequiredDialog } from "@/components/budget/CapexOCRequiredDialog";
 import { useBudgetProgressStatuses } from "@/hooks/useBudgetProgressStatuses";
+import { OpexAuthorizationRequests } from "@/components/budget/OpexAuthorizationRequests";
+import { ShareOCRequestDialog } from "@/components/budget/ShareOCRequestDialog";
+import { loadOCRequestShareData } from "@/lib/loadOCRequestShareData";
+import type { OCRequestShareData } from "@/lib/ocRequestShare";
+import { isAwaitingAuthorization, isOpexOCRequest } from "@/lib/ocRequestAuthorization";
 import { fetchQuotationFile } from "@/lib/ocRequestQuotation";
 import { loadApprovedCapexLines } from "@/lib/approvedCapexLines";
 import { chunkArray, fetchAllPages } from "@/lib/supabasePaging";
@@ -173,6 +178,12 @@ const DEFAULT_OC_STATUS_FILTER = "pending";
 
 interface OCRequest {
   id: string;
+  authorization_status?: string | null;
+  authorized_at?: string | null;
+  observation_note?: string | null;
+  observed_at?: string | null;
+  created_by?: string | null;
+  migo_choice?: string | null;
   request_number: string;
   request_date: string;
   line_name: string;
@@ -344,6 +355,23 @@ const COLORS = [
 
 type OCSortField = "local" | "order_number" | "description" | "supplier" | "type" | "category" | "amount" | "invoices" | "status" | "date";
 
+type BudgetKind = "capex" | "opex";
+
+function BudgetKindTabs({ value, counts, onChange }: {
+  value: BudgetKind;
+  counts: Record<BudgetKind, number>;
+  onChange: (kind: BudgetKind) => void;
+}) {
+  return (
+    <Tabs value={value} onValueChange={(v) => onChange(v as BudgetKind)} className="mb-4">
+      <TabsList>
+        <TabsTrigger value="capex" className="px-6">CAPEX ({counts.capex})</TabsTrigger>
+        <TabsTrigger value="opex" className="px-6">OPEX ({counts.opex})</TabsTrigger>
+      </TabsList>
+    </Tabs>
+  );
+}
+
 const PurchaseOrdersDashboard = () => {
   const navigate = useNavigate();
   const { user, loading: authLoading, isAdmin, hasPermission } = useAuth();
@@ -402,6 +430,13 @@ const PurchaseOrdersDashboard = () => {
   const [loadingRequired, setLoadingRequired] = useState(true);
   const [loadingSolicita, setLoadingSolicita] = useState(true);
   const [activeTab, setActiveTab] = useState("oc");
+  // Subsecciones CAPEX / OPEX de "Solicitudes de OC" y "Solicita Autorización".
+  const [requestKind, setRequestKind] = useState<BudgetKind>("capex");
+  const [authorizationKind, setAuthorizationKind] = useState<BudgetKind>("capex");
+  const [opexBudgetIds, setOpexBudgetIds] = useState<Set<string>>(new Set());
+  // Formato (PDF con QR) de una solicitud autorizada, abierto desde el listado.
+  const [requestFormat, setRequestFormat] = useState<{ data: OCRequestShareData; requestId: string; requireMigo: boolean } | null>(null);
+  const [loadingFormatId, setLoadingFormatId] = useState<string | null>(null);
 
   // Edit dialog for OC requests
   const [editingRequestId, setEditingRequestId] = useState<string | null>(null);
@@ -760,7 +795,7 @@ const PurchaseOrdersDashboard = () => {
 
   // Solicitudes de OC, más los presupuestos CAPEX que alimentan las tarjetas.
   const loadRequests = async () => {
-    const [requestsData, requestAllocationsData, capexBudgetsData] = await Promise.all([
+    const [requestsData, requestAllocationsData, capexBudgetsData, opexBudgetsData] = await Promise.all([
       fetchRows((from, to) =>
         supabase.from("oc_requests").select("*").order("created_at", { ascending: false }).order("id").range(from, to)
       ),
@@ -781,7 +816,12 @@ const PurchaseOrdersDashboard = () => {
           .order("id")
           .range(from, to)
       ),
+      // Para separar las solicitudes OPEX imputadas al presupuesto OPEX de un contrato.
+      fetchRows((from, to) =>
+        supabase.from("contract_budgets").select("id").eq("budget_type", "opex").order("id").range(from, to)
+      ),
     ]);
+    setOpexBudgetIds(new Set(opexBudgetsData.map((b: any) => b.id as string)));
 
     const requestAllocationsMap = new Map<string, ContractAllocation[]>();
     requestAllocationsData.forEach((alloc: any) => {
@@ -1006,6 +1046,19 @@ const PurchaseOrdersDashboard = () => {
   };
 
   // Handle opening edit dialog
+  const handleDownloadFormat = async (req: OCRequest) => {
+    setLoadingFormatId(req.id);
+    try {
+      const data = await loadOCRequestShareData(req.id, { ufValue });
+      setRequestFormat({ data, requestId: req.id, requireMigo: !req.migo_choice });
+    } catch (error: any) {
+      console.error("Error preparing request PDF:", error);
+      toast.error(error.message || "No se pudo preparar el formato");
+    } finally {
+      setLoadingFormatId(null);
+    }
+  };
+
   const handleEditRequest = (requestId: string) => {
     setEditingRequestId(requestId);
     setShowEditRequestDialog(true);
@@ -1504,7 +1557,11 @@ const PurchaseOrdersDashboard = () => {
     const currentYear = new Date().getFullYear();
     const currentMonth = new Date().getMonth(); // 0-indexed
     
-    let filtered = ocRequests.filter(r => r.year === yearNum);
+    // Las que esperan autorización viven en "Solicita Autorización".
+    let filtered = ocRequests.filter(r =>
+      r.year === yearNum && !isAwaitingAuthorization(r) &&
+      isOpexOCRequest(r, opexBudgetIds) === (requestKind === "opex")
+    );
 
     // For non-admins: always hide converted requests
     // For admins: show converted requests only if within 3 months after year change
@@ -1544,7 +1601,7 @@ const PurchaseOrdersDashboard = () => {
     }
 
     return filtered;
-  }, [ocRequests, yearFilter, searchTerm, contractFilter, requestStatusFilter, isAdmin]);
+  }, [ocRequests, yearFilter, searchTerm, contractFilter, requestStatusFilter, isAdmin, requestKind, opexBudgetIds]);
 
   const filteredRequired = useMemo(() => {
     const yearNum = parseInt(yearFilter);
@@ -1586,11 +1643,14 @@ const PurchaseOrdersDashboard = () => {
   }, [solicitaBudgetIdsKey, ufValue]);
 
   const solicitaYears = useMemo(
-    () => [...new Set(solicitaLines.map((l) => l.year).filter(Boolean))].sort((a, b) => b - a),
-    [solicitaLines]
+    () => [...new Set([
+      ...solicitaLines.map((l) => l.year),
+      ...ocRequests.filter(isAwaitingAuthorization).map((r) => r.year),
+    ].filter(Boolean))].sort((a, b) => b - a),
+    [solicitaLines, ocRequests]
   );
 
-  const filteredSolicitaLines = useMemo(() => {
+  const allSolicitaLines = useMemo(() => {
     // Una línea de valor 0 no puede estar pendiente de aprobación (no hay nada que
     // autorizar): se oculta aunque la BD aún la tenga en "solicita_autorizar"
     // (datos previos a la regla que lo impide al marcarla). Las ya autorizadas
@@ -1618,6 +1678,34 @@ const PurchaseOrdersDashboard = () => {
 
     return filtered;
   }, [solicitaLines, solicitaLiveAmounts, solicitaYearFilter, searchTerm, solicitaContractFilter, contracts]);
+
+  const filteredSolicitaLines = useMemo(
+    () => allSolicitaLines.filter((l) => (l.budget_type === "opex") === (authorizationKind === "opex")),
+    [allSolicitaLines, authorizationKind]
+  );
+
+  // Solicitudes OPEX pendientes u observadas (no son líneas: se autoriza la solicitud).
+  const opexAuthorizationRequests = useMemo(() => {
+    const term = searchTerm.toLowerCase();
+    return ocRequests.filter((r) => {
+      if (!isAwaitingAuthorization(r)) return false;
+      if (solicitaYearFilter !== "todos" && r.year !== parseInt(solicitaYearFilter)) return false;
+      const locals = r.allocations?.length ? r.allocations.map((a) => a.contract_id) : [r.contract_id];
+      if (solicitaContractFilter !== "todos" && !locals.includes(solicitaContractFilter)) return false;
+      if (!term) return true;
+      const localNames = locals.map((id) => contracts.find((c) => c.id === id)?.name || "");
+      return [r.request_number, r.description, r.line_name, r.supplier_name, ...localNames]
+        .some((value) => value?.toLowerCase().includes(term));
+    });
+  }, [ocRequests, solicitaYearFilter, solicitaContractFilter, searchTerm, contracts]);
+
+  // Contadores de las pestañas (sin filtros de subsección).
+  const pendingLineCount = (kind: BudgetKind) =>
+    allSolicitaLines.filter((l) => l.status === "solicita_autorizar" && (l.budget_type === "opex") === (kind === "opex")).length;
+  const pendingAuthorizationCount = {
+    capex: pendingLineCount("capex"),
+    opex: pendingLineCount("opex") + opexAuthorizationRequests.filter((r) => r.authorization_status === "pending").length,
+  };
 
   const solicitaPending = useMemo(() => filteredSolicitaLines.filter((l) => l.status === "solicita_autorizar"), [filteredSolicitaLines]);
   // Aprobadas: las reglas (aprobada desde Pendientes, sin requerimiento definitivo ni OC)
@@ -1751,7 +1839,7 @@ const PurchaseOrdersDashboard = () => {
     const currentYear = new Date().getFullYear();
     const currentMonth = new Date().getMonth();
     
-    let yearRequests = ocRequests.filter(r => r.year === yearNum);
+    let yearRequests = ocRequests.filter(r => r.year === yearNum && !isAwaitingAuthorization(r));
     
     // Apply same visibility rules as filtered list
     if (!isAdmin) {
@@ -1765,10 +1853,20 @@ const PurchaseOrdersDashboard = () => {
       }
     }
     
+    const countByKind = {
+      opex: yearRequests.filter(r => isOpexOCRequest(r, opexBudgetIds)).length,
+      capex: 0,
+    };
+    countByKind.capex = yearRequests.length - countByKind.opex;
+    const allCount = yearRequests.length;
+    yearRequests = yearRequests.filter(r => isOpexOCRequest(r, opexBudgetIds) === (requestKind === "opex"));
+
     const pending = yearRequests.filter(r => r.status === "pending");
     const converted = yearRequests.filter(r => r.status === "converted");
     
     return {
+      allCount,
+      countByKind,
       total: yearRequests.length,
       totalAmount: yearRequests.reduce((sum, r) => sum + (r.amount_uf || 0), 0),
       pending: pending.length,
@@ -1776,7 +1874,7 @@ const PurchaseOrdersDashboard = () => {
       converted: converted.length,
       convertedAmount: converted.reduce((sum, r) => sum + (r.amount_uf || 0), 0),
     };
-  }, [ocRequests, yearFilter, isAdmin]);
+  }, [ocRequests, yearFilter, isAdmin, requestKind, opexBudgetIds]);
 
   // Requerimientos de OC summary -- misma forma que requestSummary
   const requiredSummary = useMemo(() => {
@@ -3050,14 +3148,19 @@ const PurchaseOrdersDashboard = () => {
                 <Plus className="h-4 w-4 mr-1" />
                 Solicitud OC
               </Button>
-              <Button size="sm" onClick={() => setShowOrderCreator(true)}>
-                <Plus className="h-4 w-4 mr-1" />
-                Nueva OC
-              </Button>
-              <Button variant="outline" size="sm" onClick={() => navigate("/purchase-orders/bulk-import")}>
-                <FileSpreadsheet className="h-4 w-4 mr-1" />
-                Carga Masiva de OOCC
-              </Button>
+              {/* Crear OC sin solicitud se salta la autorización: solo admin. */}
+              {isAdmin && (
+                <>
+                  <Button size="sm" onClick={() => setShowOrderCreator(true)}>
+                    <Plus className="h-4 w-4 mr-1" />
+                    Nueva OC
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => navigate("/purchase-orders/bulk-import")}>
+                    <FileSpreadsheet className="h-4 w-4 mr-1" />
+                    Carga Masiva de OOCC
+                  </Button>
+                </>
+              )}
               {canManagePurchaseOrders && (
                 <Button variant="outline" size="sm" onClick={() => setShowBulkAttachDialog(true)}>
                   <Paperclip className="h-4 w-4 mr-1" />
@@ -3496,7 +3599,7 @@ const PurchaseOrdersDashboard = () => {
             </TabsTrigger>
             <TabsTrigger value="requests" className="gap-2">
               <ClipboardList className="h-4 w-4" />
-              Solicitudes de OC ({requestSummary.total})
+              Solicitudes de OC ({requestSummary.allCount})
             </TabsTrigger>
             <TabsTrigger value="requeridas" className="gap-2">
               <FileText className="h-4 w-4" />
@@ -3504,7 +3607,7 @@ const PurchaseOrdersDashboard = () => {
             </TabsTrigger>
             <TabsTrigger value="solicita" className="gap-2">
               <Hourglass className="h-4 w-4" />
-              Solicita Autorización ({solicitaPending.length})
+              Solicita Autorización ({pendingAuthorizationCount.capex + pendingAuthorizationCount.opex})
             </TabsTrigger>
           </TabsList>
 
@@ -4560,6 +4663,11 @@ const PurchaseOrdersDashboard = () => {
           </TabsContent>
 
           <TabsContent value="requests">
+            <BudgetKindTabs
+              value={requestKind}
+              counts={requestSummary.countByKind}
+              onChange={(kind) => { setRequestKind(kind); setSelectedRequests(new Set()); }}
+            />
             {/* OC Requests Summary */}
             <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-4">
               <Card
@@ -4704,7 +4812,7 @@ const PurchaseOrdersDashboard = () => {
             ) : filteredRequests.length === 0 ? (
               <Card>
                 <CardContent className="py-12 text-center text-muted-foreground">
-                  No se encontraron solicitudes de OC para el año {yearFilter}
+                  No se encontraron solicitudes de OC {requestKind.toUpperCase()} para el año {yearFilter}
                 </CardContent>
               </Card>
             ) : (
@@ -4716,7 +4824,7 @@ const PurchaseOrdersDashboard = () => {
                         {isAdmin && <TableHead className="w-[40px]"></TableHead>}
                         <TableHead>Nº Solicitud</TableHead>
                         <TableHead>Fecha</TableHead>
-                        <TableHead>Proyecto</TableHead>
+                        <TableHead>{requestKind === "opex" ? "Local" : "Proyecto"}</TableHead>
                         <TableHead>Línea</TableHead>
                         <TableHead>Titulo</TableHead>
                         <TableHead>Proveedor</TableHead>
@@ -4766,7 +4874,13 @@ const PurchaseOrdersDashboard = () => {
                               <TableCell className="text-sm">
                                 {format(parseISO(req.request_date), "dd MMM yyyy", { locale: es })}
                               </TableCell>
-                              <TableCell className="max-w-[120px] truncate">{req.project_name}</TableCell>
+                              <TableCell className="max-w-[120px] truncate">
+                                {requestKind === "opex"
+                                  ? (isMulti
+                                      ? req.allocations!.map((a) => a.contract_name).join(", ")
+                                      : contracts.find((c) => c.id === req.contract_id)?.name || req.project_name)
+                                  : req.project_name}
+                              </TableCell>
                               <TableCell className="max-w-[120px] truncate">{req.line_name}</TableCell>
                               <TableCell className="max-w-[150px] truncate">{req.description || "-"}</TableCell>
                               <TableCell className="max-w-[100px] truncate">{req.supplier_name || "-"}</TableCell>
@@ -4803,6 +4917,18 @@ const PurchaseOrdersDashboard = () => {
                                       </Button>
                                     </>
                                   )}
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => void handleDownloadFormat(req)}
+                                    disabled={loadingFormatId === req.id}
+                                    className="h-7 px-2"
+                                    title="Descargar formato (PDF con código QR)"
+                                  >
+                                    {loadingFormatId === req.id
+                                      ? <Loader2 className="h-3 w-3 animate-spin" />
+                                      : <Download className="h-3 w-3" />}
+                                  </Button>
                                   {isMulti ? (
                                     <Button
                                       variant="outline"
@@ -5124,7 +5250,9 @@ const PurchaseOrdersDashboard = () => {
           </TabsContent>
 
           <TabsContent value="solicita">
+            <BudgetKindTabs value={authorizationKind} counts={pendingAuthorizationCount} onChange={setAuthorizationKind} />
             {/* Solicita Autorización Summary */}
+            {authorizationKind === "capex" && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
               <Card>
                 <CardHeader className="pb-2">
@@ -5169,6 +5297,7 @@ const PurchaseOrdersDashboard = () => {
                 </CardContent>
               </Card>
             </div>
+            )}
 
             {/* Filtros: Buscar (compartido), Año (propio de la pestaña), Proyecto */}
             <Card className="mb-4">
@@ -5216,7 +5345,35 @@ const PurchaseOrdersDashboard = () => {
               </CardContent>
             </Card>
 
-            {loadingSolicita ? (
+            {authorizationKind === "opex" && (
+              <div className="mb-4">
+                {loadingRequests ? (
+                  <div className="flex items-center justify-center py-12">
+                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+                  </div>
+                ) : (
+                  <OpexAuthorizationRequests
+                    requests={opexAuthorizationRequests}
+                    contracts={contracts}
+                    ufValue={ufValue}
+                    formatCLP={formatCLP}
+                    isAdmin={isAdmin}
+                    canManage={isAdmin || canManagePurchaseOrders}
+                    userId={user?.id}
+                    onView={handleEditRequest}
+                    onDelete={(requestId) => {
+                      setSelectedRequests(new Set([requestId]));
+                      setDeleteMode("requests");
+                      setShowDeleteDialog(true);
+                    }}
+                    onChanged={() => void loadRequests()}
+                  />
+                )}
+              </div>
+            )}
+
+            {/* En OPEX solo aparecen líneas si algún contrato marcó una "Solicita Autorizar". */}
+            {authorizationKind === "opex" && filteredSolicitaLines.length === 0 ? null : loadingSolicita ? (
               <div className="flex items-center justify-center py-12">
                 <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
               </div>
@@ -5649,6 +5806,14 @@ const PurchaseOrdersDashboard = () => {
           onCreated={loadData}
         />
       )}
+
+      <ShareOCRequestDialog
+        open={!!requestFormat}
+        onOpenChange={(o) => { if (!o) { setRequestFormat(null); void loadRequests(); } }}
+        data={requestFormat?.data ?? null}
+        requestId={requestFormat?.requestId}
+        requireMigoChoice={requestFormat?.requireMigo ?? false}
+      />
 
       {/* Convert OC Request Dialog */}
       <ConvertOCRequestDialog

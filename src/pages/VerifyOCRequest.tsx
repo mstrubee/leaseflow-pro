@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { CheckCircle2, XCircle, Loader2, ShieldCheck } from "lucide-react";
+import { AlertTriangle, CheckCircle2, XCircle, Loader2, ShieldCheck } from "lucide-react";
 
 interface VerifyResult {
   is_valid: boolean;
@@ -14,6 +14,7 @@ interface VerifyResult {
   line_name: string | null;
   supplier_name: string | null;
   status: string | null;
+  authorization_status?: string | null;
 }
 
 const fmtClp = (n: number | null) =>
@@ -89,10 +90,19 @@ export default function VerifyOCRequest() {
             <div className="text-center text-sm text-destructive py-4">{error}</div>
           ) : result?.is_valid ? (
             <div className="space-y-4">
-              <div className="flex items-center gap-2 rounded-md bg-green-50 border border-green-200 text-green-800 px-3 py-2">
-                <CheckCircle2 className="h-5 w-5 shrink-0" />
-                <span className="font-medium text-sm">Documento válido</span>
-              </div>
+              {result.authorization_status && result.authorization_status !== "approved" ? (
+                <div className="flex items-center gap-2 rounded-md bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2">
+                  <AlertTriangle className="h-5 w-5 shrink-0" />
+                  <span className="font-medium text-sm">
+                    Solicitud registrada, pero SIN autorización vigente. No la consideres aprobada.
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 rounded-md bg-green-50 border border-green-200 text-green-800 px-3 py-2">
+                  <CheckCircle2 className="h-5 w-5 shrink-0" />
+                  <span className="font-medium text-sm">Documento válido</span>
+                </div>
+              )}
               <dl className="text-sm space-y-1.5">
                 <div className="flex justify-between gap-4">
                   <dt className="text-muted-foreground">N° Solicitud</dt>

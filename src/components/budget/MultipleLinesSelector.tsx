@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Input } from "@/components/ui/input";
 import { Loader2, ChevronRight, ChevronDown, Search } from "lucide-react";
+import { authorizationStatusOf } from "@/lib/ocRequestAuthorization";
 import { cn } from "@/lib/utils";
 
 interface BudgetLine {
@@ -132,7 +133,7 @@ export const MultipleLinesSelector = ({
           .is("deleted_at", null),
         supabase
           .from("oc_requests")
-          .select("id, amount_clp, opex_master_id")
+          .select("*")
           .in("opex_master_id", opexIds)
           .eq("status", "pending")
       ]);
@@ -143,7 +144,9 @@ export const MultipleLinesSelector = ({
           .filter(oc => oc.opex_master_id === line.id)
           .reduce((sum, oc) => sum + (oc.amount_clp || 0), 0);
         const usedByRequests = (requestsResult.data || [])
-          .filter(r => r.opex_master_id === line.id && r.id !== excludeRequestId)
+          .filter(r => r.opex_master_id === line.id && r.id !== excludeRequestId
+            // Una solicitud observada no está autorizada: no reserva presupuesto.
+            && authorizationStatusOf(r) !== "observed")
           .reduce((sum, r) => sum + (r.amount_clp || 0), 0);
         const budgetAmount = Math.abs(line.amount_clp || 0);
         available[line.id] = Math.max(0, Math.round(budgetAmount - usedByOC - usedByRequests));

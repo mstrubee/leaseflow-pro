@@ -9,6 +9,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { isAwaitingAuthorization } from "@/lib/ocRequestAuthorization";
 import { checkOrderNumberFree } from "@/lib/ocDuplicates";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -76,6 +77,7 @@ interface OCRequest {
   supplier_id: string | null;
   supplier_name: string | null;
   status: string;
+  authorization_status?: string | null;
   contract_id: string;
   budget_id?: string | null;
   budget_line_id?: string | null;
@@ -254,6 +256,11 @@ export const ConvertOCRequestDialog = ({
         title: "Error",
         description: "Ingrese el número de OC",
       });
+      return;
+    }
+
+    if (isAwaitingAuthorization(request)) {
+      toast({ variant: "destructive", title: "Sin autorización", description: "La solicitud todavía no está autorizada." });
       return;
     }
 

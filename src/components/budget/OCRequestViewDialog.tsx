@@ -25,6 +25,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar as CalendarWidget } from "@/components/ui/calendar";
+import { AUTHORIZATION_LABEL, authorizationStatusOf, isAwaitingAuthorization, resubmitOCRequest } from "@/lib/ocRequestAuthorization";
 import { formatCLP, cn } from "@/lib/utils";
 import { MultipleLinesSelector } from "./MultipleLinesSelector";
 import { ShareOCRequestDialog } from "./ShareOCRequestDialog";
@@ -55,6 +56,8 @@ interface OCRequest {
   supplier_id: string | null;
   supplier_name: string | null;
   status: "pending" | "converted";
+  authorization_status?: string | null;
+  observation_note?: string | null;
   purchase_order_id: string | null;
   is_multi_contract?: boolean;
   quotation_url?: string | null;
@@ -271,6 +274,21 @@ export const OCRequestViewDialog = ({
       loadRequest();
     }
   }, [open, requestId]);
+
+  // La base devuelve a "pendiente" una solicitud autorizada si cambia su monto o proveedor: se avisa.
+  const lastAuthorizationRef = useRef<{ id: string; status: string } | null>(null);
+  useEffect(() => {
+    if (!request) return;
+    const status = authorizationStatusOf(request);
+    const last = lastAuthorizationRef.current;
+    if (last?.id === request.id && last.status === "approved" && status === "pending") {
+      toast({
+        title: "La solicitud vuelve a autorización",
+        description: "Cambió el monto o el proveedor. Un administrador debe aprobarla nuevamente.",
+      });
+    }
+    lastAuthorizationRef.current = { id: request.id, status };
+  }, [request]);
 
   // Focus input when inline editing starts
   useEffect(() => {
@@ -988,7 +1006,7 @@ export const OCRequestViewDialog = ({
     setSaving(true);
     let ok = false;
     try {
-      const { error } = await supabase
+      const { data: savedRow, error } = await supabase
         .from("oc_requests")
         .update({
           description,
@@ -996,10 +1014,16 @@ export const OCRequestViewDialog = ({
           supplier_name: supplierName,
           migo_choice: migoChoice
         })
-        .eq("id", request.id);
+        .eq("id", request.id)
+        .select("*")
+        .maybeSingle();
       
       if (error) throw error;
-      setRequest((prev) => (prev ? { ...prev, description, supplier_id: supplierId, supplier_name: supplierName, migo_choice: migoChoice } : prev));
+      const saved = savedRow as unknown as OCRequest | null;
+      setRequest((prev) => (prev ? {
+        ...prev, description, supplier_id: supplierId, supplier_name: supplierName, migo_choice: migoChoice,
+        ...(saved && { authorization_status: saved.authorization_status, observation_note: saved.observation_note }),
+      } : prev));
 
       toast({ title: "Solicitud actualizada" });
       onRefresh?.();
@@ -1007,6 +1031,8 @@ export const OCRequestViewDialog = ({
       // Se ofrece descargar/enviar de nuevo con los datos ya actualizados —
       // igual que al crearla, pero sin pedir Con Migo/Sin Migo otra vez. Se
       // relee de la base (ya guardada) para que el PDF refleje lo persistido.
+      // Sin autorización no hay formato que descargar.
+      if (isAwaitingAuthorization(saved ?? request)) return true;
       try {
         setShareData(await loadOCRequestShareData(request.id, { ufValue, contractCebe }));
       } catch (shareError) {
@@ -1288,6 +1314,23 @@ export const OCRequestViewDialog = ({
     },
   });
 
+  const handleResubmit = async () => {
+    if (!request) return;
+    setSaving(true);
+    try {
+      // Primero se guarda lo que esté corregido en pantalla.
+      if (infoDirty && !(await handleSave())) return;
+      await resubmitOCRequest(request.id);
+      toast({ title: "Enviada nuevamente a autorización" });
+      await loadRequest();
+      onRefresh?.();
+    } catch (error: any) {
+      toast({ variant: "destructive", title: "Error", description: error.message });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   if (!open) return null;
 
   return (
@@ -1349,12 +1392,34 @@ export const OCRequestViewDialog = ({
                   className={request.status === "converted" ? "bg-green-500" : "bg-yellow-500"}>
                   {request.status === "converted" ? "Convertida a OC" : "Pendiente"}
                 </Badge>
+                {isAwaitingAuthorization(request) && (
+                  <Badge
+                    className={authorizationStatusOf(request) === "observed"
+                      ? "bg-red-500 hover:bg-red-500 text-white"
+                      : "bg-orange-500 hover:bg-orange-500 text-white"}
+                  >
+                    {AUTHORIZATION_LABEL[authorizationStatusOf(request)]}
+                  </Badge>
+                )}
                 {isMultiContract && (
                   <Badge variant="outline" className="text-xs">
                     Multi-contrato: {contractAllocations.length} locales
                   </Badge>
                 )}
               </div>
+
+              {authorizationStatusOf(request) === "observed" && (
+                <div className="space-y-2 rounded-lg border border-red-200 bg-red-50 p-3 text-red-800 dark:bg-red-950/30 dark:text-red-200">
+                  <p className="text-sm whitespace-pre-wrap">
+                    {request.observation_note?.trim() || "La solicitud fue observada sin comentario escrito."}
+                  </p>
+                  {!readOnly && (
+                    <Button size="sm" variant="outline" onClick={() => void handleResubmit()} disabled={saving}>
+                      Volver a solicitar autorización
+                    </Button>
+                  )}
+                </div>
+              )}
 
               {/* Summary - CLP principal */}
               <div className="grid grid-cols-2 gap-4 p-3 bg-muted/50 rounded-lg">

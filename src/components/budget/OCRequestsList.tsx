@@ -3,6 +3,7 @@ import * as XLSX from "xlsx";
 import { supabase } from "@/integrations/supabase/client";
 // Card component removed - not in use currently
 import { Button } from "@/components/ui/button";
+import { AUTHORIZATION_LABEL, authorizationStatusOf, isAwaitingAuthorization } from "@/lib/ocRequestAuthorization";
 import { checkOrderNumberFree } from "@/lib/ocDuplicates";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -45,6 +46,7 @@ interface OCRequest {
   amount_clp: number;
   supplier_name: string | null;
   status: "pending" | "converted";
+  authorization_status?: string | null;
   purchase_order_id: string | null;
   created_at: string;
   budget_id: string | null;
@@ -192,12 +194,7 @@ export const OCRequestsList = ({
           oc_request_id,
           amount_uf,
           amount_clp,
-          oc_requests!inner(
-            id, request_number, request_date, line_name, project_name,
-            description, amount_uf, amount_clp, supplier_name, status,
-            purchase_order_id, created_at, budget_id, budget_line_id, opex_master_id, quotation_url, quotation_file_name,
-            source_quotation_number
-          )
+          oc_requests!inner(*)
         `)
         .eq("contract_id", contractId);
 
@@ -719,6 +716,7 @@ export const OCRequestsList = ({
           <TableBody>
             {filteredRequests.map((request) => {
               const isConverted = request.status === "converted";
+              const awaitingAuthorization = !isConverted && isAwaitingAuthorization(request);
               return (
                 <TableRow key={request.id} className={isConverted ? "opacity-60" : undefined}>
                   <TableCell>
@@ -753,7 +751,13 @@ export const OCRequestsList = ({
                     </div>
                   </TableCell>
                   <TableCell>
-                    {isAdmin ? (
+                    {awaitingAuthorization ? (
+                      <Badge
+                        className={`text-white ${authorizationStatusOf(request) === "observed" ? "bg-red-500 hover:bg-red-500" : "bg-orange-500 hover:bg-orange-500"}`}
+                      >
+                        {AUTHORIZATION_LABEL[authorizationStatusOf(request)]}
+                      </Badge>
+                    ) : isAdmin ? (
                       <Badge
                         variant={isConverted ? "default" : "outline"}
                         className={`cursor-pointer gap-1 ${isConverted
@@ -806,9 +810,9 @@ export const OCRequestsList = ({
                         variant="outline"
                         size="sm"
                         onClick={() => handleOpenRequestPdf(request)}
-                        disabled={pdfLoadingId === request.id}
+                        disabled={pdfLoadingId === request.id || awaitingAuthorization}
                         className="h-7 px-2"
-                        title="Descargar PDF de la solicitud"
+                        title={awaitingAuthorization ? "Disponible cuando esté autorizada" : "Descargar PDF de la solicitud"}
                       >
                         {pdfLoadingId === request.id
                           ? <Loader2 className="h-3 w-3 animate-spin" />
@@ -825,7 +829,7 @@ export const OCRequestsList = ({
                       </Button>
                       {!isConverted && (
                         <>
-                          <Button
+                          {!awaitingAuthorization && <Button
                             variant="default"
                             size="sm"
                             onClick={() => {
@@ -840,7 +844,7 @@ export const OCRequestsList = ({
                           >
                             <Upload className="h-3 w-3" />
                             Cargar OC
-                          </Button>
+                          </Button>}
                           {isAdmin && (
                             <Button
                               variant="ghost"

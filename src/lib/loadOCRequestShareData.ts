@@ -7,6 +7,7 @@ import { loadDistribution } from "@/lib/cebeDistributionStore";
 import { enrichShareData } from "@/lib/shareDataEnrich";
 import { isMixedLocal, toShareRows } from "@/lib/cebeDistribution";
 import { formatCoGroups, loadContractCoGroups } from "@/lib/requestCoOrders";
+import { isAwaitingAuthorization } from "@/lib/ocRequestAuthorization";
 
 interface StoredOCRequest {
   contract_id: string;
@@ -50,6 +51,10 @@ export async function loadOCRequestShareData(
     .single();
   if (reqError) throw reqError;
   const request = reqRow as unknown as StoredOCRequest;
+  // El formato con QR de autenticidad solo existe para solicitudes autorizadas.
+  if (isAwaitingAuthorization(reqRow as { authorization_status?: string | null })) {
+    throw new Error("La solicitud no está autorizada: el formato se puede descargar una vez aprobada.");
+  }
 
   const [lineAssignments, allocationsRes, plansRes, supplierRes] = await Promise.all([
     // Líneas CAPEX con su contrato (1 línea: budget_line_id; 2+: oc_budget_lines).

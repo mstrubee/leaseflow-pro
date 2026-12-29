@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { SENT_TO_AUTHORIZATION_MESSAGE, isAwaitingAuthorization } from "@/lib/ocRequestAuthorization";
 import { enrichShareData } from "@/lib/shareDataEnrich";
 import { resolveFileUrl } from "@/lib/storageUtils";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
@@ -448,9 +449,13 @@ export const OCRequestDialog = ({
         }
       }
 
-      toast({ title: "Solicitud creada", description: "Solicitud creada exitosamente" });
+      const awaitingAuthorization = isAwaitingAuthorization(requestData);
+      toast(awaitingAuthorization
+        ? { title: "Solicitud enviada a autorización", description: SENT_TO_AUTHORIZATION_MESSAGE }
+        : { title: "Solicitud creada", description: "Solicitud creada exitosamente" });
       onOpenChange(false);
       onSuccess?.();
+      if (awaitingAuthorization) return true;
 
       let supplierRut: string | null = null;
       if (form.supplier_id) {
