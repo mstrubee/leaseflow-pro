@@ -13,7 +13,7 @@ import { monthLabel, rentMonthWeights, spread, sum } from "./monthly";
 //
 // Cada año trae el detalle de sus meses de operación (`months`) y sus cifras son
 // el promedio de esos meses. Dentro de un año cambian el canon (tramos de
-// arriendo, gracia) y la venta (año de vida del local); la UF es la promedio del
+// arriendo, gracia) y la venta (curva desde la apertura); la UF es la promedio del
 // año, igual que en computeBC.
 //
 // Lo que se paga en meses sin venta (personal contratado un mes antes de abrir,
@@ -63,7 +63,7 @@ export function computeBreakEven(inputs: BCInputs, r: BCResult): BreakEvenResult
   };
 
   const years = [1, 2, 3, 4, 5].map((year): BreakEvenYear => {
-    const ventas = (r.ingresosTramos[year] || []).flatMap((t) => Array<number>(t.meses).fill(t.tasa * r.scenarioFactor));
+    const ventas = r.ventasMes[year] || [];
     const mesesOperacion = ventas.length;
     const apertura = 12 - mesesOperacion; // primer mes con venta (0 = enero): se opera hasta diciembre
 
@@ -94,13 +94,18 @@ export function computeBreakEven(inputs: BCInputs, r: BCResult): BreakEvenResult
   return { margenVariable, years };
 }
 
-/** Frase corta: en qué años la venta proyectada cubre (o no) el break even. */
+/** Frase corta: en qué años y meses la venta proyectada no cubre el break even. */
 export function breakEvenSummary({ margenVariable, years }: BreakEvenResult, yearTitle = (year: number) => `Año ${year}`): string {
   if (margenVariable <= 0) return "Sin break even: los costos que dependen de la venta superan el margen directo.";
   const conVenta = years.filter((y) => y.breakEvenMes !== null);
   if (conVenta.length === 0) return "Sin meses de operación en el horizonte de 5 años.";
   const bajo = conVenta.filter((y) => y.ventaMes < (y.breakEvenMes as number));
-  if (bajo.length === 0) return "La venta proyectada cubre el break even en todos los años con operación.";
+  if (bajo.length === 0) {
+    const meses = conVenta.flatMap((y) => y.months).filter((m) => m.breakEvenMes !== null && m.ventaMes < m.breakEvenMes);
+    if (meses.length === 0) return "La venta proyectada cubre el break even en todos los años con operación.";
+    const detalle = meses.length === 1 ? `en 1 mes (${meses[0].label})` : `en ${meses.length} meses (el último, ${meses[meses.length - 1].label})`;
+    return `En promedio, la venta proyectada cubre el break even todos los años, pero mes a mes queda por debajo ${detalle}.`;
+  }
   if (bajo.length === conVenta.length) return "La venta proyectada no alcanza el break even en ningún año.";
   return `La venta proyectada no alcanza el break even en: ${bajo.map((y) => yearTitle(y.year)).join(", ")}.`;
 }

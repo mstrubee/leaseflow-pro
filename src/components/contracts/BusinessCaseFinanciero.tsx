@@ -30,6 +30,7 @@ import {
   type EscalationPreviewYear,
 } from "@/lib/businessCase/escalationSolver";
 import { computeOperatingYears } from "@/lib/businessCase/operatingYears";
+import { hasSalesBase, monthlySales } from "@/lib/businessCase/salesCurve";
 import { Card, Kpi } from "@/components/contracts/bcCards";
 import { FullTermDialog } from "@/components/contracts/FullTermDialog";
 
@@ -250,7 +251,7 @@ export function BusinessCaseFinanciero({ open, onOpenChange, contractId, contrac
         {loading || !inputs || !result ? (
           <div className="flex items-center justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
         ) : (
-          <Tabs defaultValue="resumen" className="w-full">
+          <Tabs defaultValue="resumen" className="w-full min-w-0">
             <TabsList className="flex flex-wrap h-auto">
               <TabsTrigger value="resumen">📋 Resumen</TabsTrigger>
               <TabsTrigger value="inversion">💰 Inversión</TabsTrigger>
@@ -453,7 +454,7 @@ export function BusinessCaseFinanciero({ open, onOpenChange, contractId, contrac
                           <div className="space-y-1">
                             <p className="font-semibold">Ingresos — Año {i}</p>
                             {tramos.map((t, idx) => (
-                              <p key={idx}>{fmtMM(t.meses, 1)} mes{t.meses === 1 ? "" : "es"} × {fmtMM(t.tasa, 1)} MM/mes <span className="text-muted-foreground">(venta año de vida {t.anoVida})</span></p>
+                              <p key={idx}>{fmtMM(t.meses, 1)} mes{t.meses === 1 ? "" : "es"} × {fmtMM(t.tasa, 1)} MM/mes <span className="text-muted-foreground">(venta promedio de esos meses, año de vida {t.anoVida})</span></p>
                             ))}
                             {result.scenarioFactor !== 1 && (
                               <p className="pt-1 border-t">× {fmtMM(result.scenarioFactor, 2)} (factor de escenario)</p>
@@ -731,10 +732,15 @@ export function BusinessCaseFinanciero({ open, onOpenChange, contractId, contrac
                     </tr></thead>
                     <tbody>
                       <tr>
-                        <td className="pr-3 py-1 whitespace-nowrap text-muted-foreground">Venta (MM/mes)</td>
+                        <td className="pr-3 py-1 whitespace-nowrap text-muted-foreground" title="Venta mensual promedio de cada año de operación">Venta promedio (MM/mes)</td>
                         {inputs.ventaMes.map((v, i) => (
                           <td key={i} className="px-1 text-center"><NumCell value={v} disabled={ro} step="1" decimals={1} onChange={(val) => updateVentaConCrecimiento(i, val)} /></td>
                         ))}
+                      </tr>
+                      <tr>
+                        <td className="pr-3 py-1 whitespace-nowrap text-muted-foreground" title="Venta del primer mes desde la apertura. Desde ahí sube mes a mes y cada año mantiene su promedio">Venta base, mes 1 (MM/mes)</td>
+                        <td className="px-1 text-center"><NumCell value={inputs.ventaBaseMes ?? 0} disabled={ro} decimals={1} onChange={(v) => update("ventaBaseMes", v)} /></td>
+                        <td colSpan={4} className="px-2 text-[10px]"><SalesBaseHint inputs={inputs} /></td>
                       </tr>
                       <tr>
                         <td className="pr-3 py-1 whitespace-nowrap text-muted-foreground">Crec. Ventas %</td>
@@ -907,6 +913,17 @@ export function BusinessCaseFinanciero({ open, onOpenChange, contractId, contrac
   );
 }
 
+/** Qué hace la base ingresada con la venta del año 1, o por qué no se aplica. */
+function SalesBaseHint({ inputs }: { inputs: BCInputs }) {
+  const promedio = fmtMM(inputs.ventaMes[0] ?? 0);
+  if (!inputs.ventaBaseMes) return <span className="text-muted-foreground">Sin base (0): la venta es pareja dentro de cada año.</span>;
+  if (!hasSalesBase(inputs)) return <span className="text-red-600">No se aplica: debe ser menor que la venta promedio del Año 1 ({promedio}).</span>;
+  const meses = monthlySales(inputs, 60);
+  const resumen = `Mes 1: ${fmtMM(meses[0])} → mes 12: ${fmtMM(meses[11])}, promedio ${promedio}.`;
+  return meses.some((v, i) => i > 0 && v < meses[i - 1] - 0.05)
+    ? <span className="text-amber-600">{resumen} Con estos supuestos la venta baja en algunos meses: revisa la base y el crecimiento entre años.</span>
+    : <span className="text-muted-foreground">{resumen}</span>;
+}
 export function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return <div><Label className="text-xs block min-h-[2rem]">{label}</Label><div className="mt-0.5">{children}</div></div>;
 }

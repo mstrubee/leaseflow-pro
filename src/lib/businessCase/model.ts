@@ -3,6 +3,8 @@
 // Cifras del P&L en MM CLP. Horizonte: año 0 (pre-apertura) + 5 años (índices 0..5).
 // ============================================================
 
+import { monthlySales } from "./salesCurve";
+
 export type InvMethod = "uf_m2" | "total" | "auto";
 
 export interface InvLine {
@@ -175,7 +177,11 @@ export interface BCInputs {
   scenario: "base" | "opt" | "cons";
 
   // Ventas (MM CLP/mes por año, Y1..Y5)
-  ventaMes: number[]; // [v1..v5]
+  ventaMes: number[]; // [v1..v5] — promedio de cada año de operación
+  // Venta del primer mes de operación (MM CLP/mes), ingresada a mano. Desde ahí la
+  // venta sube mes a mes manteniendo los promedios de ventaMes (ver salesCurve.ts).
+  // 0 o sin valor (casos anteriores) = venta pareja dentro de cada año.
+  ventaBaseMes?: number;
 
   // Márgenes / costos (%)
   margenDir: number;
@@ -223,6 +229,7 @@ export interface BCResult {
   // de cálculo en la UI. Índice 0 vacío. Ver también BCResult.scenarioFactor.
   ingresosTramos: { anoVida: number; meses: number; tasa: number }[][];
   scenarioFactor: number;
+  ventasMes: number[][]; // venta de cada mes de operación del año (con escenario). Índice 0 vacío
   costoVentas: number[];
   otrosCostos: number[];
   costosVar: number[];
@@ -594,41 +601,37 @@ export function computeBC(inputs: BCInputs, admin: AdminConfig = defaultAdminCon
 
   // Ventas
   const sf = inputs.scenario === "opt" ? 1.1 : inputs.scenario === "cons" ? 0.85 : 1.0;
-  const v = inputs.ventaMes || [];
-  // ventaMes[k] es la tasa mensual del AÑO DE VIDA k+1 del local (de
-  // maduración: recién abierto → régimen), no del año calendario. Como el
-  // local no necesariamente abre el 1 de enero, un año calendario de
-  // operación puede mezclar el tramo final de un año de vida con el tramo
-  // inicial del siguiente — si eso no se reparte mes a mes, un año calendario
-  // completo queda valorizado de golpe a la tasa del año de vida más nuevo
-  // (más alta), inflando ingresos y, en cascada, EBITDA/TIR/VAN.
-  const ventaVida = [v[0] ?? 60, v[1] ?? 80, v[2] ?? 90, v[3] ?? 95, v[4] ?? 99.75];
-  const tasaVida = (anoVidaIdx: number) => ventaVida[Math.min(Math.max(anoVidaIdx, 0), 4)];
+  // La venta se define por mes desde la apertura (monthlySales), según el AÑO DE
+  // VIDA del local y no el año calendario. Como el local no necesariamente abre
+  // el 1 de enero, un año calendario puede mezclar el tramo final de un año de
+  // vida con el inicial del siguiente — si eso no se reparte mes a mes, un año
+  // calendario completo queda valorizado de golpe a la tasa del año de vida más
+  // nuevo (más alta), inflando ingresos y, en cascada, EBITDA/TIR/VAN.
+  const ventas = monthlySales(inputs, 60);
   let vidaAcumulada = 0; // meses de vida transcurridos al cierre del último año calendario procesado
   const ingresos = [0];
-  // ingresosTramos: por año, los 1-2 tramos de "año de vida" que lo componen
-  // (mismo detalle que la fórmula de arriba) — para poder mostrar "X meses ×
-  // Y MM/mes" en el detalle de cálculo de la UI (botón "ver cálculo" en
-  // Proyecciones) sin recorrer la lógica de vidaAcumulada otra vez ahí.
+  const ventasMes: number[][] = [[]];
+  // ingresosTramos: por año, los 1-2 tramos de "año de vida" que lo componen, con
+  // la venta promedio de esos meses — para poder mostrar "X meses × Y MM/mes" en
+  // el detalle de cálculo de la UI (botón "ver cálculo" en Proyecciones).
   const ingresosTramos: { anoVida: number; meses: number; tasa: number }[][] = [[]];
   for (let i = 1; i <= 5; i++) {
-    const meses = mesesOperArr[i];
-    if (meses <= 0) { ingresos.push(0); ingresosTramos.push([]); continue; }
-    const anoVidaInicio = Math.floor(vidaAcumulada / 12);
-    const mesesRestantesAnoVida = (anoVidaInicio + 1) * 12 - vidaAcumulada;
+    const delAno = ventas.slice(vidaAcumulada, vidaAcumulada + mesesOperArr[i]);
     const tramos: { anoVida: number; meses: number; tasa: number }[] = [];
-    let ing: number;
-    if (meses <= mesesRestantesAnoVida) {
-      ing = tasaVida(anoVidaInicio) * meses;
-      tramos.push({ anoVida: anoVidaInicio + 1, meses, tasa: tasaVida(anoVidaInicio) });
-    } else {
-      ing = tasaVida(anoVidaInicio) * mesesRestantesAnoVida + tasaVida(anoVidaInicio + 1) * (meses - mesesRestantesAnoVida);
-      tramos.push({ anoVida: anoVidaInicio + 1, meses: mesesRestantesAnoVida, tasa: tasaVida(anoVidaInicio) });
-      tramos.push({ anoVida: anoVidaInicio + 2, meses: meses - mesesRestantesAnoVida, tasa: tasaVida(anoVidaInicio + 1) });
-    }
-    ingresos.push(round(ing * sf, 2));
+    delAno.forEach((venta, k) => {
+      const anoVida = Math.floor((vidaAcumulada + k) / 12) + 1;
+      const last = tramos[tramos.length - 1];
+      if (last && last.anoVida === anoVida) {
+        last.tasa += (venta - last.tasa) / (last.meses + 1); // promedio acumulado
+        last.meses += 1;
+      } else {
+        tramos.push({ anoVida, meses: 1, tasa: venta });
+      }
+    });
+    ingresos.push(round(delAno.reduce((a, x) => a + x, 0) * sf, 2));
+    ventasMes.push(delAno.map((x) => x * sf));
     ingresosTramos.push(tramos);
-    vidaAcumulada += meses;
+    vidaAcumulada += delAno.length;
   }
 
   // Márgenes
@@ -700,7 +703,7 @@ export function computeBC(inputs: BCInputs, admin: AdminConfig = defaultAdminCon
     canonUF, garantiaUF, mesesY1, mesesArr, mesesOperacion, mesesPersonal, anoApertura, anoRenta,
     ufStarts: starts, ufAvgs: avgs,
     inv: { rows: invRows, total, fisica, kt },
-    ingresos, ingresosTramos, scenarioFactor: sf, costoVentas, otrosCostos, costosVar, margenCtrib,
+    ingresos, ingresosTramos, ventasMes, scenarioFactor: sf, costoVentas, otrosCostos, costosVar, margenCtrib,
     personal, publicidad, gastosGral, tecnologia, ocupacion, canonArr,
     canonUfPromedio: canonUfPromedioArr, canonTramos,
     fondoPromocion, gastoComun,
@@ -765,6 +768,7 @@ export function buildDefaultBCInputs(seed: BCSeed = {}, admin: AdminConfig = def
     taxRate: 27,
     scenario: "base",
     ventaMes: [60, 80, 90, 95, 99.75],
+    ventaBaseMes: 0,
     margenDir: d.margenDir,
     otrosCostosDir: 0.3,
     costosVar: 5,

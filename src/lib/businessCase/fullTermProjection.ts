@@ -8,6 +8,7 @@
 // ============================================================
 import { calcIRR, calcNPV, depreciationSchedule, resolveCanonTiers, resolveOcupMesMM, type AdminConfig, type BCInputs } from "./model";
 import { sum } from "./monthly";
+import { monthlySales } from "./salesCurve";
 
 export const FULL_TERM_MAX_YEARS = 40;
 
@@ -33,7 +34,6 @@ export interface FullTermYear {
   year: number;
   mesesOperacion: number; // meses de venta del año (12, salvo año 1 parcial)
   ventasMes: number[]; // venta de cada mes de operación del año, con escenario (suma = ingresos)
-  vidaInicio: number; // meses de operación acumulados al empezar el año
   mesesPersonal: number; // meses de personal del año (12, salvo año 1)
   canonUfMeses: number[]; // canon UF vigente en cada mes de renta del año
   mesesRenta: number; // meses de renta del año (12, salvo año 1 parcial) — puede diferir de mesesOperacion si apertura ≠ inicio+gracia
@@ -169,25 +169,15 @@ export function computeFullTermProjection(inputs: BCInputs, admin: AdminConfig, 
   const gastoComun = mesesArr.map((m, i) => (i === 0 ? 0 : round((-gcomUF * superficie * m * avgs[i - 1]) / 1e6, 4)));
 
   const sf = inputs.scenario === "opt" ? 1.1 : inputs.scenario === "cons" ? 0.85 : 1.0;
-  const v = inputs.ventaMes || [];
-  const ventaVida = [v[0] ?? 60, v[1] ?? 80, v[2] ?? 90, v[3] ?? 95, v[4] ?? 99.75];
-  // Venta mensual por AÑO DE OPERACIÓN (idx 0 = primeros 12 meses desde la
-  // apertura). Años 1-5: el supuesto cargado, idéntico a computeBC. Después no
-  // se congela: sigue creciendo a la última tasa de maduración cargada
-  // ("Crec. Ventas %" del año 5, 3% por defecto). El crecimiento va por año de
-  // operación, no calendario: si se aplicara sobre las ventas del año calendario
-  // 5, que puede mezclar los años de operación 4 y 5, quedaría corto de ahí en
-  // adelante.
-  const lastGrowthRate = (inputs.ventaGrowthPct?.[inputs.ventaGrowthPct.length - 1] ?? 0) / 100;
-  const tasaVida = (idx: number) => ventaVida[Math.min(idx, 4)] * Math.pow(1 + lastGrowthRate, Math.max(0, idx - 4));
+  // Venta de cada mes desde la apertura, la misma curva que computeBC
+  // (monthlySales): después del año 5 de operación sigue creciendo a la última
+  // tasa de "Crec. Ventas %". Se agrupa por año calendario.
+  const ventas = monthlySales(inputs, sum(mesesOperArr)).map((x) => x * sf);
   let vidaAcumulada = 0;
-  const vidaInicio = [0];
   const ventasMes: number[][] = [[]];
   const ingresos = [0];
   for (let i = 1; i <= totalYears; i++) {
-    const inicioAno = vidaAcumulada;
-    const meses = Array.from({ length: mesesOperArr[i] }, (_, k) => tasaVida(Math.floor((inicioAno + k) / 12)) * sf);
-    vidaInicio.push(inicioAno);
+    const meses = ventas.slice(vidaAcumulada, vidaAcumulada + mesesOperArr[i]);
     ventasMes.push(meses);
     ingresos.push(round(sum(meses), 2));
     vidaAcumulada += meses.length;
@@ -250,7 +240,6 @@ export function computeFullTermProjection(inputs: BCInputs, admin: AdminConfig, 
       year: i,
       mesesOperacion: mesesOperArr[i],
       ventasMes: ventasMes[i],
-      vidaInicio: vidaInicio[i],
       mesesPersonal: i === 1 ? mesesPersonal : 12,
       canonUfMeses: canonUfMeses[i],
       mesesRenta: mesesArr[i],
