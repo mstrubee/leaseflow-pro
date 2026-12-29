@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
+import { readReturnPath } from "@/lib/returnPath";
 import { getFunctionErrorMessage } from "@/lib/edgeFunctionError";
 import { Loader2 } from "lucide-react";
 
@@ -63,7 +64,7 @@ const Auth = () => {
             else setInvitationGate("activatable");
           });
       } else if ((event === "SIGNED_IN" || event === "INITIAL_SESSION") && session && !recoveryRef.current) {
-        navigate("/");
+        navigate(readReturnPath());
       }
     });
     return () => subscription.unsubscribe();
@@ -75,7 +76,7 @@ const Auth = () => {
     try {
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) throw error;
-      navigate("/");
+      navigate(readReturnPath());
     } catch (error: any) {
       toast({
         variant: "destructive",

@@ -1,5 +1,6 @@
 import { ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
+import { rememberReturnPath } from "@/lib/returnPath";
 import { useAuth } from "@/hooks/useAuth";
 
 interface ProtectedRouteProps {
@@ -41,6 +42,7 @@ export function ProtectedRoute({ children, resource, requireRole }: ProtectedRou
 
   // Redirect to auth if not authenticated
   if (!user) {
+    rememberReturnPath(location.pathname);
     return <Navigate to="/auth" replace />;
   }
 

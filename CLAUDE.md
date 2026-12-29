@@ -148,6 +148,13 @@ const canEditTasks = parentEdit || hasPermission("gantt_editar_tareas", "edit");
 
 ---
 
+## Autorizaciones desde el celular (`/autorizar`)
+- Vista solo para teléfono de "Solicita Autorización" (`src/pages/MobileAuthorizations.tsx`). La pestaña de escritorio tiene
+  su propia consulta: si cambia qué se lista o qué hace autorizar/rechazar, actualizar también
+  `src/lib/pendingAuthorizations.ts`.
+
+---
+
 ## OPEX: categorías por año (desde 2027)
 - Renombrar, fusionar y retirar categorías OPEX rige **solo desde 2027**; 2026 no se toca. "Eliminar" = retirar
   (`valid_to_year`), nunca borrar. Una OC solo usa categorías vigentes en el año de su fecha de OC (trigger en la base).
