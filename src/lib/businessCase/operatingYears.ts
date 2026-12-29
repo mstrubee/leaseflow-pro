@@ -13,6 +13,12 @@ import { computeFullTermProjection, contractYears } from "./fullTermProjection";
 import { monthLabel, rentMonthWeights, spread, sum } from "./monthly";
 import type { AdminConfig, BCInputs } from "./model";
 
+export interface OperatingYearMonth {
+  label: string; // "sep 27"
+  venta: number;
+  costosFijos: number; // personal, ocupación y arriendo (positivo)
+}
+
 export interface OperatingYear {
   year: number;
   meses: number; // 12, salvo el último si el contrato termina antes
@@ -24,6 +30,8 @@ export interface OperatingYear {
   canonArr: number;
   ebitda: number;
   ebitdaPct: number;
+  costosFijos: number; // MM CLP del año (positivo): personal, ocupación y arriendo
+  months: OperatingYearMonth[];
   arriendoPct: number; // canon + fondo promoción + gasto común, sobre ventas de los mismos meses
 }
 
@@ -32,7 +40,7 @@ export interface OperatingProjection {
   costosPreApertura: number; // MM CLP (positivo) de renta y personal pagados antes de abrir; no están en ningún año
 }
 
-interface OperatingMonth { month: number; venta: number; margenCtrib: number; canon: number; arriendo: number; ebitda: number }
+interface OperatingMonth { month: number; venta: number; margenCtrib: number; canon: number; arriendo: number; costosFijos: number; ebitda: number }
 
 // Holgura de años calendario para cubrir los años de operación pedidos: el
 // último termina en el año siguiente y la apertura puede ser posterior al
@@ -74,13 +82,15 @@ export function computeOperatingYears(inputs: BCInputs, admin: AdminConfig, nYea
     y.ventasMes.forEach((venta, i) => {
       const m = apertura + i;
       const arriendo = canon[m] + otraRenta[m];
+      const costosFijos = -(personalMes + ocupacionMes + arriendo);
       months.push({
         month: idx * 12 + m,
         venta,
         margenCtrib: venta * contribucion,
         canon: canon[m],
         arriendo,
-        ebitda: venta * (contribucion + gastosPct) + personalMes + ocupacionMes + arriendo,
+        costosFijos,
+        ebitda: venta * (contribucion + gastosPct) - costosFijos,
       });
     });
   });
@@ -101,6 +111,8 @@ export function computeOperatingYears(inputs: BCInputs, admin: AdminConfig, nYea
       ingresos,
       margenCtrib: total("margenCtrib"),
       canonArr: total("canon"),
+      costosFijos: total("costosFijos"),
+      months: group.map((x) => ({ label: monthLabel(base.anoRenta, x.month), venta: x.venta, costosFijos: x.costosFijos })),
       ebitda,
       ebitdaPct: ingresos > 0 ? ebitda / ingresos : 0,
       arriendoPct: ingresos > 0 ? -total("arriendo") / ingresos : 0,
