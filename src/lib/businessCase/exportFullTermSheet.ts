@@ -19,6 +19,7 @@
 import ExcelJS from "exceljs";
 import { computeFullTermProjection } from "./fullTermProjection";
 import { resolveOcupMesMM, type AdminConfig, type BCInputs } from "./model";
+import { lastGrowthRate } from "./salesCurve";
 
 const SECTION_FILL: ExcelJS.Fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFD9D9D9" } };
 const INPUT_FILL: ExcelJS.Fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFBE4EA" } };
@@ -47,10 +48,18 @@ export function addNegocioCompletoSheet(wb: ExcelJS.Workbook, inputs: BCInputs, 
   const sf = inputs.scenario === "opt" ? 1.1 : inputs.scenario === "cons" ? 0.85 : 1.0;
   const fondoPromPct = (inputs.fondoPromocionPct || 0) / 100;
   const fisica = full.fisica;
-  // Primer año calendario cuyas ventas son exactamente las del anterior × (1 +
-  // crecimiento): cuando el anterior ya no tiene meses de los años de operación
-  // 1-4. Antes de eso la venta mensual va como valor, porque mezcla supuestos.
-  const primerAnoFormula = full.years.find((y) => y.year > 5 && full.years[y.year - 2].vidaInicio >= 48)?.year ?? totalYears + 1;
+  // Primer año calendario desde el cual las ventas son simplemente las del año
+  // anterior × (1 + crecimiento) hasta el final. Antes de eso la venta mensual va
+  // como valor, porque depende de la maduración del local.
+  const crecRegimen = lastGrowthRate(inputs);
+  const enRegimenDesde = (from: number): boolean => {
+    let ventas = full.years[from - 2].ingresos;
+    return full.years.slice(from - 1).every((y) => {
+      ventas *= 1 + crecRegimen;
+      return Math.abs(y.ingresos - ventas) < 0.05;
+    });
+  };
+  const primerAnoFormula = full.years.map((y) => y.year).find((y) => y > 5 && enRegimenDesde(y)) ?? totalYears + 1;
 
   const YEAR0_COL = 2; // B
   const firstYearCol = 3; // C = año 1
