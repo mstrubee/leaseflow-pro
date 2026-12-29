@@ -1670,7 +1670,7 @@ const BudgetLineItemInner = ({
                   <span className="text-[12px] text-muted-foreground font-mono whitespace-nowrap text-center">
                     {formatCLP(lineAuthorizedClp)}
                   </span>
-                  {/* Disponible por línea (autorizado - consumido en OC, piso
+                  {/* Disponible por línea (autorizado - OC - Solicitudes pendientes, piso
                       $0): en líneas de gasto y en líneas madre (agregado de
                       sus hijas), solo cuando el mapa de consumo está
                       disponible (hoy, CAPEX de contratos regulares). Centrado

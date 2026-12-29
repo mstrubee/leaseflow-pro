@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { loadPendingRequestUsage } from "@/lib/ocRequestUsage";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
@@ -186,17 +187,13 @@ export const MultipleLinesSelector = ({
       if (leafLines.length === 0) return;
 
       const leafIds = leafLines.map(l => l.id);
-      const [ocsResult, requestsResult] = await Promise.all([
+      const [ocsResult, requested] = await Promise.all([
         supabase
           .from("purchase_orders")
           .select("amount_uf, budget_line_id")
           .in("budget_line_id", leafIds)
           .is("deleted_at", null),
-        supabase
-          .from("oc_requests")
-          .select("id, amount_uf, budget_line_id")
-          .in("budget_line_id", leafIds)
-          .eq("status", "pending")
+        loadPendingRequestUsage(leafIds, excludeRequestId)
       ]);
 
       const available: Record<string, number> = {};
@@ -204,9 +201,7 @@ export const MultipleLinesSelector = ({
         const usedByOC = (ocsResult.data || [])
           .filter(oc => oc.budget_line_id === line.id)
           .reduce((sum, oc) => sum + oc.amount_uf, 0);
-        const usedByRequests = (requestsResult.data || [])
-          .filter(r => r.budget_line_id === line.id && r.id !== excludeRequestId)
-          .reduce((sum, r) => sum + r.amount_uf, 0);
+        const usedByRequests = requested[line.id] || 0;
         available[line.id] = Math.max(0, Math.round((line.amount_uf - usedByOC - usedByRequests) * 10000) / 10000);
       }
       setAvailableAmounts(available);

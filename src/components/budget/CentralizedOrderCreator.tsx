@@ -32,6 +32,7 @@ import { saveDistribution, syncPaymentSublines } from "@/lib/cebeDistributionSto
 import { toShareRows } from "@/lib/cebeDistribution";
 import { PaymentPlanRow, paymentDecimals, paymentsToClp, resolvePaymentPlan } from "@/lib/paymentPlan";
 import { syncBudgetLineOcStatus } from "@/lib/budgetLineOcStatus";
+import { loadPendingRequestUsage, trySyncBudgetLineRequestStatus } from "@/lib/ocRequestUsage";
 import { categoriesForYear, yearFromDate } from "@/lib/opexCategories";
 interface Contract {
   id: string;
@@ -153,46 +154,51 @@ export function buildHierarchicalCapexLines(lines: Omit<CapexBudgetLine, "depth"
 // Counts the split amounts in purchase_order_budget_lines and, for legacy OCs
 // that only have the single budget_line_id column, the full order amount.
 // excludeOrderIds: the OC being edited, so it doesn't count against itself.
+// Las Solicitudes de OC pendientes también reservan monto. Lanza si falla: con un
+// consumo incompleto se permitiría imputar de más.
 export async function loadCapexLineUsage(lineIds: string[], excludeOrderIds: string[] = []): Promise<Record<string, number>> {
   const usage: Record<string, number> = {};
   if (lineIds.length === 0) return usage;
   const excluded = new Set(excludeOrderIds);
-  try {
-    const { data: assoc } = await supabase
-      .from("purchase_order_budget_lines")
-      .select("purchase_order_id, budget_line_id, amount_uf")
-      .in("budget_line_id", lineIds);
-    const assocRows = assoc || [];
-    const assocOrderIds = Array.from(new Set(assocRows.map(a => a.purchase_order_id)));
+  const { data: assoc, error: assocError } = await supabase
+    .from("purchase_order_budget_lines")
+    .select("purchase_order_id, budget_line_id, amount_uf")
+    .in("budget_line_id", lineIds);
+  if (assocError) throw assocError;
+  const assocRows = assoc || [];
+  const assocOrderIds = Array.from(new Set(assocRows.map(a => a.purchase_order_id)));
 
-    // Only count association rows whose OC still exists (not soft-deleted)
-    const aliveIds = new Set<string>();
-    if (assocOrderIds.length > 0) {
-      const { data: alive } = await supabase
-        .from("purchase_orders")
-        .select("id")
-        .in("id", assocOrderIds)
-        .is("deleted_at", null);
-      (alive || []).forEach(o => aliveIds.add(o.id));
-    }
-    assocRows.forEach(a => {
-      if (excluded.has(a.purchase_order_id) || !aliveIds.has(a.purchase_order_id)) return;
-      usage[a.budget_line_id] = (usage[a.budget_line_id] || 0) + (a.amount_uf || 0);
-    });
-
-    const assocOrderIdSet = new Set(assocOrderIds);
-    const { data: legacy } = await supabase
+  // Only count association rows whose OC still exists (not soft-deleted)
+  const aliveIds = new Set<string>();
+  if (assocOrderIds.length > 0) {
+    const { data: alive, error: aliveError } = await supabase
       .from("purchase_orders")
-      .select("id, budget_line_id, amount_uf")
-      .in("budget_line_id", lineIds)
+      .select("id")
+      .in("id", assocOrderIds)
       .is("deleted_at", null);
-    (legacy || []).forEach(o => {
-      if (excluded.has(o.id) || assocOrderIdSet.has(o.id) || !o.budget_line_id) return;
-      usage[o.budget_line_id] = (usage[o.budget_line_id] || 0) + (o.amount_uf || 0);
-    });
-  } catch (error) {
-    console.error("Error loading CAPEX line usage:", error);
+    if (aliveError) throw aliveError;
+    (alive || []).forEach(o => aliveIds.add(o.id));
   }
+  assocRows.forEach(a => {
+    if (excluded.has(a.purchase_order_id) || !aliveIds.has(a.purchase_order_id)) return;
+    usage[a.budget_line_id] = (usage[a.budget_line_id] || 0) + (a.amount_uf || 0);
+  });
+
+  const assocOrderIdSet = new Set(assocOrderIds);
+  const { data: legacy, error: legacyError } = await supabase
+    .from("purchase_orders")
+    .select("id, budget_line_id, amount_uf")
+    .in("budget_line_id", lineIds)
+    .is("deleted_at", null);
+  if (legacyError) throw legacyError;
+  (legacy || []).forEach(o => {
+    if (excluded.has(o.id) || assocOrderIdSet.has(o.id) || !o.budget_line_id) return;
+    usage[o.budget_line_id] = (usage[o.budget_line_id] || 0) + (o.amount_uf || 0);
+  });
+  const requested = await loadPendingRequestUsage(lineIds);
+  Object.entries(requested).forEach(([lineId, uf]) => {
+    usage[lineId] = (usage[lineId] || 0) + uf;
+  });
   return usage;
 }
 
@@ -722,6 +728,7 @@ export const CentralizedOrderCreator = ({
    */
   const buildCapexLineAssignments = (
     perContract: { contractId: string; amountUf: number }[],
+    usage: Record<string, number> = capexLineUsage,
   ): { lineId: string; lineName: string; amountUf: number; budgetId: string; contractId: string }[] => {
     const round4 = (v: number) => Math.round(v * 10000) / 10000;
     const result: { lineId: string; lineName: string; amountUf: number; budgetId: string; contractId: string }[] = [];
@@ -730,7 +737,7 @@ export const CentralizedOrderCreator = ({
       const selected = (capexLinesByContract[c.contractId] || []).filter(l => ids.includes(l.id));
       const split = splitAmountProportionally(
         c.amountUf,
-        selected.map(l => ({ id: l.id, amount_uf: Math.max(0, l.amount_uf - (capexLineUsage[l.id] || 0)) })),
+        selected.map(l => ({ id: l.id, amount_uf: Math.max(0, l.amount_uf - (usage[l.id] || 0)) })),
       );
       let assigned = 0;
       selected.forEach((l, i) => {
@@ -912,11 +919,15 @@ export const CentralizedOrderCreator = ({
               amountUf: totalAmountUf,
             }];
 
+        const freshUsage = await loadCapexLineUsage(
+          contractsToValidate.flatMap(c => capexLineSelections[c.contractId || ""] || []),
+        );
+
         for (const c of contractsToValidate) {
           const lineIds = capexLineSelections[c.contractId || ""] || [];
           const selectedLines = (capexLinesByContract[c.contractId || ""] || []).filter(l => lineIds.includes(l.id));
           const availableSum = selectedLines.reduce(
-            (sum, l) => sum + Math.max(0, l.amount_uf - (capexLineUsage[l.id] || 0)),
+            (sum, l) => sum + Math.max(0, l.amount_uf - (freshUsage[l.id] || 0)),
             0
           );
           if (c.amountUf > availableSum + 0.01) {
@@ -928,6 +939,7 @@ export const CentralizedOrderCreator = ({
 
         capexAssignments = buildCapexLineAssignments(
           contractsToValidate.map(c => ({ contractId: c.contractId || "", amountUf: c.amountUf })),
+          freshUsage,
         );
       }
 
@@ -1013,6 +1025,15 @@ export const CentralizedOrderCreator = ({
             }))
           );
           if (linesError) throw linesError;
+        }
+
+        // Las líneas CAPEX quedan en "OC Solicitada".
+        if (isCapexRequest && !(await trySyncBudgetLineRequestStatus(capexAssignments.map(l => l.lineId)))) {
+          toast({
+            title: "Solicitud creada sin cambio de estado",
+            description: "No se pudo marcar las líneas como \"OC Solicitada\". El monto sí quedó reservado.",
+            variant: "destructive",
+          });
         }
 
         // Create contract allocations if multi-contract

@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { trySyncBudgetLineRequestStatus } from "@/lib/ocRequestUsage";
 
 /**
  * Mantiene el badge de estado de las líneas CAPEX sincronizado con sus OC
@@ -44,4 +45,6 @@ export async function syncBudgetLineOcStatus(opts: {
       await supabase.from("budget_lines").update({ progress_status_id: null }).in("id", toReset);
     }
   }
+
+  await trySyncBudgetLineRequestStatus([...added, ...removed]);
 }
