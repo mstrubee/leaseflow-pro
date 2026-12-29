@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import { useNavigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 import * as XLSX from "xlsx";
 import { format, parseISO } from "date-fns";
 import { es } from "date-fns/locale";
@@ -168,7 +168,7 @@ export default function BulkOCImport() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { logos } = useAppLogos();
   const { ufValue } = useEconomicIndicators();
-  const { isAdmin } = useAuth();
+  const { isAdmin, loading: authLoading } = useAuth();
   const [showReconcileDialog, setShowReconcileDialog] = useState(false);
 
   // Reference data
@@ -1039,6 +1039,9 @@ export default function BulkOCImport() {
   const duplicates    = grouped.filter(g => g.isDuplicate);
   const nonDuplicates = grouped.filter(g => !g.isDuplicate);
   const mappedCount   = mappings.filter(m => m.contractId).length;
+
+  // Crea OC sin solicitud (se salta la autorización): solo admin.
+  if (!authLoading && !isAdmin) return <Navigate to="/purchase-orders" replace />;
 
   return (
     <div className="min-h-screen bg-background">

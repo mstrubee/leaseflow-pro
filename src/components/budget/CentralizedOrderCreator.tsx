@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { SENT_TO_AUTHORIZATION_MESSAGE, isAwaitingAuthorization } from "@/lib/ocRequestAuthorization";
 import { enrichShareData } from "@/lib/shareDataEnrich";
 import { loadAllContractCebes } from "@/lib/contractCebe";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
@@ -1080,6 +1081,13 @@ export const CentralizedOrderCreator = ({
               variant: "destructive",
             });
           }
+        }
+
+        if (isAwaitingAuthorization(requestData)) {
+          toast({ title: "Solicitud enviada a autorización", description: SENT_TO_AUTHORIZATION_MESSAGE });
+          onSuccess();
+          handleClose();
+          return;
         }
 
         toast({ title: "Solicitud creada", description: "Solicitud creada exitosamente" });

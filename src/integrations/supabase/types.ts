@@ -5135,6 +5135,12 @@ export type Database = {
       }
       oc_requests: {
         Row: {
+          authorization_status: string
+          authorized_at: string | null
+          authorized_by: string | null
+          observation_note: string | null
+          observed_at: string | null
+          observed_by: string | null
           amount_clp: number | null
           amount_uf: number | null
           budget_id: string | null
@@ -5168,6 +5174,12 @@ export type Database = {
           year: number
         }
         Insert: {
+          authorization_status?: string
+          authorized_at?: string | null
+          authorized_by?: string | null
+          observation_note?: string | null
+          observed_at?: string | null
+          observed_by?: string | null
           amount_clp?: number | null
           amount_uf?: number | null
           budget_id?: string | null
@@ -5201,6 +5213,12 @@ export type Database = {
           year: number
         }
         Update: {
+          authorization_status?: string
+          authorized_at?: string | null
+          authorized_by?: string | null
+          observation_note?: string | null
+          observed_at?: string | null
+          observed_by?: string | null
           amount_clp?: number | null
           amount_uf?: number | null
           budget_id?: string | null

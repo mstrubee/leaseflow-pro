@@ -16,6 +16,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Loader2, Plus, FileText, ChevronDown, ChevronRight, AlertTriangle, Paperclip, ExternalLink, Trash2, ArrowUpDown, ArrowUp, ArrowDown, X, Pencil, ArrowLeft, Upload } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/useAuth";
 import { useBudgetContext } from "./BudgetContext";
 import { InvoiceList } from "./InvoiceList";
 import { RepositoryFilePicker } from "./RepositoryFilePicker";
@@ -125,6 +126,7 @@ export const PurchaseOrdersModule = ({
   collapsed,
   onCollapsedChange,
 }: PurchaseOrdersModuleProps) => {
+  const { isAdmin } = useAuth();
   const [internalCollapsed, setInternalCollapsed] = useState(true);
   const isCollapsed = collapsed ?? internalCollapsed;
   const setIsCollapsed = (value: boolean) => {
@@ -1502,7 +1504,10 @@ export const PurchaseOrdersModule = ({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="capex">CAPEX</SelectItem>
-                  <SelectItem value="opex">OPEX</SelectItem>
+                  {/* Una OC OPEX directa se salta la autorización: solo admin. */}
+                  <SelectItem value="opex" disabled={!isAdmin}>
+                    OPEX{!isAdmin && " (crear con Solicitud de OC)"}
+                  </SelectItem>
                 </SelectContent>
               </Select>
             </div>

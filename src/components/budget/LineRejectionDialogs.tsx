@@ -11,12 +11,14 @@ export function RejectAuthorizationDialog({
   lineName,
   saving,
   onConfirm,
+  consequence = 'volverá a estado "No Autorizado"',
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   lineName: string;
   saving: boolean;
   onConfirm: (note: string) => void;
+  consequence?: string;
 }) {
   const [note, setNote] = useState("");
   useEffect(() => {
@@ -29,7 +31,7 @@ export function RejectAuthorizationDialog({
         <DialogHeader>
           <DialogTitle>Rechazar solicitud de autorización</DialogTitle>
           <DialogDescription>
-            <strong>{lineName}</strong> volverá a estado "No Autorizado". Puedes dejar una observación para quien la solicitó.
+            <strong>{lineName}</strong> {consequence}. Puedes dejar una observación para quien la solicitó.
           </DialogDescription>
         </DialogHeader>
         <Textarea

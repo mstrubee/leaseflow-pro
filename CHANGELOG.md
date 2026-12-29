@@ -2,6 +2,13 @@
 
 ## [Unreleased] — rama `migration`
 
+### Solicitudes de OC OPEX con autorización previa (2026-12-29)
+- Las solicitudes OPEX nuevas pasan por "Solicita Autorización > OPEX" (autorizar confirmando el local, u observar y
+  reenviar) antes de llegar a "Solicitudes de OC > OPEX". Ambas pestañas se separan en CAPEX y OPEX.
+- El formato con QR solo se descarga con la solicitud autorizada; la página de verificación avisa si ya no lo está.
+- "Nueva OC" y "Carga Masiva" quedan solo para admin.
+- **Requiere** aplicar `20261229120000_oc_requests_opex_authorization.sql`; sin ella la app funciona como antes.
+
 ### OPEX — planificación del año siguiente y categorías por año (2026-10-20)
 - Botón "Planificar Presupuesto 2027" en `/opex` (ADMIN): análisis por categoría, mes, local y proveedor, OPEX agregado
   (general o desde un contrato vigente), edición directa del monto general, exclusión (tarjado) de líneas con "Excluidas".
