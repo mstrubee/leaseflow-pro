@@ -23,6 +23,8 @@ export function BreakEvenCard({ inputs, result }: { inputs: BCInputs; result: BC
   const sinVenta = breakEven.years.filter((y) => y.costosSinVenta >= 0.05);
   const expandable = breakEven.years.filter((y) => y.months.length > 0).map((y) => y.year);
   const allExpanded = expandable.length > 0 && expandable.every((y) => expandedYears.includes(y));
+  // Año calendario, para no confundirlo con el año de operación de Ventas y Supuestos
+  const yearTitle = (year: number) => (result.anoRenta > 0 ? String(result.anoRenta + year - 1) : `Año ${year}`);
   const toggle = (year: number) =>
     setExpandedYears((prev) => (prev.includes(year) ? prev.filter((y) => y !== year) : [...prev, year]));
 
@@ -49,7 +51,7 @@ export function BreakEvenCard({ inputs, result }: { inputs: BCInputs; result: BC
         <div>
           <h3 className="text-sm font-semibold">Break even mensual</h3>
           <p className="text-xs text-muted-foreground">
-            Cuánto hay que vender en un mes para que el EBITDA de ese mes sea 0. {breakEvenSummary(breakEven)}
+            Cuánto hay que vender en un mes para que el EBITDA de ese mes sea 0. {breakEvenSummary(breakEven, yearTitle)}
           </p>
         </div>
         {expandable.length > 0 && (
@@ -77,10 +79,10 @@ export function BreakEvenCard({ inputs, result }: { inputs: BCInputs; result: BC
                         title={open ? "Ocultar los meses" : "Ver mes a mes"}
                         onClick={() => toggle(year)}
                       >
-                        {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}Año {year}
+                        {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}{yearTitle(year)}
                       </button>
                     ) : (
-                      `Año ${year}`
+                      yearTitle(year)
                     )}
                   </th>
                 );
@@ -107,9 +109,9 @@ export function BreakEvenCard({ inputs, result }: { inputs: BCInputs; result: BC
         </table>
       </div>
       <p className="mt-1 text-[10px] text-muted-foreground">
-        Break even = costos fijos del mes ÷ margen variable ({fmtPct(breakEven.margenVariable)} de la venta). Cada año es el promedio de sus meses de operación; clic en el año para ver mes a mes.
+        Break even = costos fijos del mes ÷ margen variable ({fmtPct(breakEven.margenVariable)} de la venta). Cada año calendario es el promedio de sus meses de operación; clic en el año para ver mes a mes.
         {sinVenta.length > 0 &&
-          ` No incluye lo que se paga antes de abrir, en meses sin venta: ${sinVenta.map((y) => `$${fmtMM(y.costosSinVenta)} MM en el Año ${y.year}`).join(", ")}.`}
+          ` No incluye lo que se paga antes de abrir, en meses sin venta: ${sinVenta.map((y) => `$${fmtMM(y.costosSinVenta)} MM en ${yearTitle(y.year)}`).join(", ")}.`}
       </p>
     </div>
   );
