@@ -1,5 +1,6 @@
 import { ReactNode } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
+import { MOBILE_AUTHORIZATIONS_PATH } from "@/lib/returnPath";
 import { Button } from "@/components/ui/button";
 import { Home } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -18,11 +19,13 @@ export function MainLayout({ children }: MainLayoutProps) {
 
   // Don't show Home button on the home page itself or on auth page
   const isHomePage = location.pathname === "/" || location.pathname === "/auth" || location.pathname === "/dashboard";
+  // La vista de celular trae su propio botón de Inicio y no lleva flotantes encima.
+  const isMobileView = location.pathname === MOBILE_AUTHORIZATIONS_PATH;
 
   return (
     <div className="min-h-screen bg-background">
       {/* Fixed Home button - always visible except on home/auth */}
-      {!isHomePage && (
+      {!isHomePage && !isMobileView && (
         <div className="fixed top-4 left-4 z-50">
           <TooltipProvider>
             <Tooltip>
@@ -44,8 +47,8 @@ export function MainLayout({ children }: MainLayoutProps) {
         </div>
       )}
       {children}
-      {!isHomePage && <FloatingUserStatus />}
-      {!isHomePage && <FloatingCalculator />}
+      {!isHomePage && !isMobileView && <FloatingUserStatus />}
+      {!isHomePage && !isMobileView && <FloatingCalculator />}
     </div>
   );
 }

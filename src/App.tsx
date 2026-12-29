@@ -24,6 +24,7 @@ const AlertsDashboard = lazy(() => import("./pages/AlertsDashboard"));
 const BulkContractUpload = lazy(() => import("./pages/BulkContractUpload"));
 const BulkOCImport = lazy(() => import("./pages/BulkOCImport"));
 const PurchaseOrdersDashboard = lazy(() => import("./pages/PurchaseOrdersDashboard"));
+const MobileAuthorizations = lazy(() => import("./pages/MobileAuthorizations"));
 const OpexDashboard = lazy(() => import("./pages/OpexDashboard"));
 const CapexDashboard = lazy(() => import("./pages/CapexDashboard"));
 const ReportsDashboard = lazy(() => import("./pages/ReportsDashboard"));
@@ -107,6 +108,8 @@ const App = () => (
                   <Route path="/patents" element={<ProtectedRoute resource="patents"><PatentsDashboard /></ProtectedRoute>} />
                   <Route path="/purchase-orders" element={<ProtectedRoute resource="purchase_orders"><PurchaseOrdersDashboard /></ProtectedRoute>} />
                   <Route path="/purchase-orders/bulk-import" element={<ProtectedRoute resource="purchase_orders"><BulkOCImport /></ProtectedRoute>} />
+                  {/* Vista de celular de "Solicita Autorización" */}
+                  <Route path="/autorizar" element={<ProtectedRoute resource="purchase_orders"><MobileAuthorizations /></ProtectedRoute>} />
                   <Route path="/opex" element={<ProtectedRoute resource="opex"><OpexDashboard /></ProtectedRoute>} />
                   <Route path="/capex" element={<ProtectedRoute resource="capex"><CapexDashboard /></ProtectedRoute>} />
                   <Route path="/reports" element={<ProtectedRoute resource={["reports", "patents", "suppliers", "capex", "maintenance", "gantt_reports"]}><ReportsDashboard /></ProtectedRoute>} />

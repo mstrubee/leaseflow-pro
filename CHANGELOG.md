@@ -2,6 +2,10 @@
 
 ## [Unreleased] — rama `migration`
 
+### Autorizaciones desde el celular (2026-12-29)
+- Nueva vista `/autorizar`: "Solicita Autorización" (CAPEX y OPEX) pensada para iPhone, para revisar, autorizar y
+  rechazar. Usa las mismas reglas que el escritorio. Sin migración.
+
 ### Solicitudes de OC OPEX con autorización previa (2026-12-29)
 - Las solicitudes OPEX nuevas pasan por "Solicita Autorización > OPEX" (autorizar confirmando el local, u observar y
   reenviar) antes de llegar a "Solicitudes de OC > OPEX". Ambas pestañas se separan en CAPEX y OPEX.

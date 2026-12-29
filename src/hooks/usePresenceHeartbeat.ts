@@ -9,6 +9,7 @@ const SECTION_MAP: Record<string, string> = {
   "/admin": "Administración",
   "/alerts": "Alertas",
   "/purchase-orders": "Órdenes de Compra",
+  "/autorizar": "Autorizaciones (celular)",
   "/opex": "OPEX",
   "/capex": "CAPEX",
   "/reports": "Reportes",
