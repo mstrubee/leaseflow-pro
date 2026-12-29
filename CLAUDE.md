@@ -148,6 +148,14 @@ const canEditTasks = parentEdit || hasPermission("gantt_editar_tareas", "edit");
 
 ---
 
+## Requerimientos de OC
+- Son siempre CAPEX: una solicitud sobre líneas CAPEX toma presupuesto y año de las líneas (`src/lib/capexBudgetOfLines.ts`),
+  nunca del año que se esté mirando.
+- Para eliminar uno usar `deleteOCRequirement` (`src/lib/deleteOCRequirement.ts`): libera las líneas. En `/purchase-orders`
+  exige el permiso `oc_required_delete` (solo pantalla; la base permite borrar a cualquier usuario autenticado).
+
+---
+
 ## Autorizaciones desde el celular (`/autorizar`)
 - Vista solo para teléfono de "Solicita Autorización" (`src/pages/MobileAuthorizations.tsx`). La pestaña de escritorio tiene
   su propia consulta: si cambia qué se lista o qué hace autorizar/rechazar, actualizar también

@@ -106,6 +106,7 @@ import { CapexOCRequiredDialog } from "@/components/budget/CapexOCRequiredDialog
 import { useBudgetProgressStatuses } from "@/hooks/useBudgetProgressStatuses";
 import { OpexAuthorizationRequests } from "@/components/budget/OpexAuthorizationRequests";
 import { ShareOCRequestDialog } from "@/components/budget/ShareOCRequestDialog";
+import { deleteOCRequirement } from "@/lib/deleteOCRequirement";
 import { loadOCRequestShareData } from "@/lib/loadOCRequestShareData";
 import type { OCRequestShareData } from "@/lib/ocRequestShare";
 import { isAwaitingAuthorization, isOpexOCRequest } from "@/lib/ocRequestAuthorization";
@@ -584,6 +585,8 @@ const PurchaseOrdersDashboard = () => {
   // "Requerimientos de OC" -- mismo patrón que selectedRequests, pero acá
   // solo se usa para exportar (no hay borrado masivo en esta pestaña).
   const [selectedRequired, setSelectedRequired] = useState<Set<string>>(new Set());
+  const [deletingRequirement, setDeletingRequirement] = useState<OCRequiredGroup | null>(null);
+  const [savingRequirementDelete, setSavingRequirementDelete] = useState(false);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [showConfirmDeleteDialog, setShowConfirmDeleteDialog] = useState(false);
   /** Distingue qué flujo disparó el diálogo: "orders" o "requests" */
@@ -1969,6 +1972,30 @@ const PurchaseOrdersDashboard = () => {
       }
       return next;
     });
+  };
+
+  // Permiso propio, se asigna en Admin > Roles (p. ej. "Equipo Desarrollo").
+  const canDeleteRequired = isAdmin || hasPermission("oc_required_delete", "edit");
+
+  const handleDeleteRequirement = async () => {
+    if (!deletingRequirement) return;
+    setSavingRequirementDelete(true);
+    try {
+      await deleteOCRequirement(deletingRequirement.quotationNumber);
+      toast.success("Requerimiento eliminado: sus líneas CAPEX quedaron disponibles");
+      setSelectedRequired((prev) => {
+        const next = new Set(prev);
+        next.delete(deletingRequirement.quotationNumber);
+        return next;
+      });
+    } catch (error: any) {
+      console.error("Error deleting requirement:", error);
+      toast.error(error.message || "No se pudo eliminar el requerimiento");
+    } finally {
+      setDeletingRequirement(null);
+      setSavingRequirementDelete(false);
+      void loadData();
+    }
   };
 
   // Delete selected requests
@@ -5224,6 +5251,17 @@ const PurchaseOrdersDashboard = () => {
                                   <ExternalLink className="h-3.5 w-3.5" />
                                   Ir al proyecto
                                 </Button>
+                                {canDeleteRequired && !group.converted && (
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-7 px-2 text-destructive hover:text-destructive"
+                                    title="Eliminar requerimiento"
+                                    onClick={() => setDeletingRequirement(group)}
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </Button>
+                                )}
                               </TableCell>
                             </TableRow>
                             {isOpen && (
@@ -5814,6 +5852,29 @@ const PurchaseOrdersDashboard = () => {
         requestId={requestFormat?.requestId}
         requireMigoChoice={requestFormat?.requireMigo ?? false}
       />
+
+      <AlertDialog
+        open={!!deletingRequirement}
+        onOpenChange={(o) => { if (!o && !savingRequirementDelete) setDeletingRequirement(null); }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>¿Eliminar requerimiento?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Se eliminará {deletingRequirement?.quotationNumber} ({deletingRequirement?.projectName}) con su plan de pagos,
+              y sus líneas CAPEX quedarán disponibles: {deletingRequirement?.lines.map((l) => l.lineName).join(", ")}.
+              Esta acción no se puede deshacer.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={savingRequirementDelete}>Cancelar</AlertDialogCancel>
+            <Button variant="destructive" disabled={savingRequirementDelete} onClick={() => void handleDeleteRequirement()}>
+              {savingRequirementDelete && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+              Eliminar
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Convert OC Request Dialog */}
       <ConvertOCRequestDialog

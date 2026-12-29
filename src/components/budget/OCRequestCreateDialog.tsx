@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { capexBudgetOfLines } from "@/lib/capexBudgetOfLines";
 import { SENT_TO_AUTHORIZATION_MESSAGE, isAwaitingAuthorization } from "@/lib/ocRequestAuthorization";
 import { enrichShareData } from "@/lib/shareDataEnrich";
 import { Button } from "@/components/ui/button";
@@ -254,6 +255,21 @@ export const OCRequestCreateDialog = forwardRef<OCRequestCreateDialogHandle, OCR
     if (!prefillDraft) return;
     (async () => {
       await handleOpenNewRequestDialog();
+      // Un requerimiento es siempre CAPEX: manda el presupuesto de sus líneas, no el
+      // año que se esté mirando (que puede no tener CAPEX y dejaba OPEX seleccionado).
+      try {
+        const source = await capexBudgetOfLines(prefillDraft.lines.map((l) => l.lineId));
+        if (source) {
+          setAvailableBudgets((prev) => [
+            { id: source.budgetId, type: "capex", hasLines: true },
+            ...prev.filter((b) => b.type !== "capex"),
+          ]);
+          setBudgetType("capex");
+          setSelectedBudgetId(source.budgetId);
+        }
+      } catch (error) {
+        console.error("Error loading the requirement budget:", error);
+      }
       setSelectedLines(
         prefillDraft.lines.map((l) => ({
           lineId: l.lineId,
@@ -393,12 +409,16 @@ export const OCRequestCreateDialog = forwardRef<OCRequestCreateDialogHandle, OCR
       // For OPEX master, budget_id is "opex_master" - we need to handle this
       const isOpexMaster = selectedBudgetId === "opex_master";
       
+      // Con líneas CAPEX la solicitud es CAPEX, haya lo que haya seleccionado.
+      const capexSource = await capexBudgetOfLines(validLines.map((l) => l.lineId));
+      const toOpexMaster = isOpexMaster && !capexSource;
+
       // Create request
       const { data: requestData, error } = await supabase.from("oc_requests").insert({
         contract_id: contractId,
-        budget_id: isOpexMaster ? null : selectedBudgetId,
-        budget_line_id: validLines.length === 1 && !isOpexMaster ? validLines[0].lineId : null,
-        opex_master_id: isOpexMaster && validLines.length === 1 ? validLines[0].lineId : null,
+        budget_id: capexSource?.budgetId ?? (isOpexMaster ? null : selectedBudgetId),
+        budget_line_id: validLines.length === 1 && !toOpexMaster ? validLines[0].lineId : null,
+        opex_master_id: toOpexMaster && validLines.length === 1 ? validLines[0].lineId : null,
         request_number: number,
         correlative_of_day: correlative,
         request_date: new Date().toISOString().split('T')[0],
@@ -411,7 +431,7 @@ export const OCRequestCreateDialog = forwardRef<OCRequestCreateDialogHandle, OCR
         uf_value_at_entry: currentUfValue,
         supplier_id: newRequestForm.supplier_id,
         supplier_name: newRequestForm.supplier_name,
-        year: year,
+        year: capexSource?.year ?? year,
         status: "pending",
         created_by: user?.id,
         quotation_url: prefillFile.url,
@@ -668,7 +688,7 @@ export const OCRequestCreateDialog = forwardRef<OCRequestCreateDialogHandle, OCR
                       type="button"
                       variant={budgetType === "capex" ? "default" : "outline"}
                       onClick={() => handleBudgetTypeChange("capex")}
-                      disabled={!capexBudget?.hasLines}
+                      disabled={linesLocked || !capexBudget?.hasLines}
                       className="flex-1"
                     >
                       CAPEX
@@ -682,7 +702,7 @@ export const OCRequestCreateDialog = forwardRef<OCRequestCreateDialogHandle, OCR
                       type="button"
                       variant={budgetType === "opex" ? "default" : "outline"}
                       onClick={() => handleBudgetTypeChange("opex")}
-                      disabled={!opexBudget?.hasLines}
+                      disabled={linesLocked || !opexBudget?.hasLines}
                       className="flex-1"
                     >
                       OPEX
