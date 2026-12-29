@@ -2,6 +2,11 @@
 
 ## [Unreleased] — rama `migration`
 
+### Requerimientos de OC: eliminar pendientes; "Solicitar OC" siempre CAPEX (2026-12-29)
+- Botón para eliminar un Requerimiento de OC Pendiente desde `/purchase-orders`, con el permiso nuevo "Eliminar
+  requerimientos de OC pendientes" (Admin > Roles). Libera sus líneas CAPEX y borra plan de pagos y distribución.
+- Corregido: "Solicitar OC" podía guardar como OPEX líneas CAPEX cuando el año visto no tenía CAPEX para el local.
+
 ### Autorizaciones desde el celular (2026-12-29)
 - Nueva vista `/autorizar`: "Solicita Autorización" (CAPEX y OPEX) pensada para iPhone, para revisar, autorizar y
   rechazar. Usa las mismas reglas que el escritorio. Sin migración.

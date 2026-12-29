@@ -8,12 +8,12 @@ import { ChevronDown, ChevronRight, Pencil, Trash2, Loader2 } from "lucide-react
 import { format, parseISO } from "date-fns";
 import { es } from "date-fns/locale";
 import { toast } from "sonner";
+import { deleteOCRequirement } from "@/lib/deleteOCRequirement";
 import { resolveFileUrl } from "@/lib/storageUtils";
 import { EditOCRequiredDialog } from "./EditOCRequiredDialog";
 import type { OCRequestPrefillDraft } from "./OCRequestsList";
 import { loadSolicitudesByQuotation, type OCRequiredGroup, type OCRequiredGroupLine } from "@/lib/ocRequiredGroups";
 import { buildPrefillDraftFromGroup } from "@/lib/ocRequiredDraft";
-import { deleteDistribution } from "@/lib/cebeDistributionStore";
 import { OCRequiredGroupDetail } from "./OCRequiredGroupDetail";
 
 // Re-exportados para no romper a los demás archivos que ya los importan desde
@@ -148,17 +148,7 @@ export function OCRequiredList({ contractId, contractName, ufValue, formatCLP, o
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      const lineIds = deleteTarget.lines.map((l) => l.budgetLineId);
-      const { error } = await supabase
-        .from("oc_quotations")
-        .delete()
-        .eq("quotation_number", deleteTarget.quotationNumber);
-      if (error) throw error;
-      // La distribución por CEBE del requerimiento no tiene FK (se ata por quotation_number): se borra aquí.
-      await deleteDistribution({ kind: "requirement", contractId: "", id: deleteTarget.quotationNumber }).catch((e) =>
-        console.error("No se pudo borrar la distribución por CEBE del requerimiento:", e),
-      );
-      await supabase.from("budget_lines").update({ progress_status_id: null }).in("id", lineIds);
+      await deleteOCRequirement(deleteTarget.quotationNumber);
       toast.success("Requerimiento eliminado");
       setDeleteTarget(null);
       loadData();
@@ -288,7 +278,7 @@ export function OCRequiredList({ contractId, contractName, ufValue, formatCLP, o
             <AlertDialogTitle>¿Eliminar requerimiento?</AlertDialogTitle>
             <AlertDialogDescription>
               Se eliminará "{deleteTarget?.quotationNumber}" y sus {deleteTarget?.lines.length} línea(s) asociada(s) volverán a
-              "Sin estado". Esta acción no se puede deshacer.
+              "Sin Cotización" (salvo que sigan en otro requerimiento o tengan OC). Esta acción no se puede deshacer.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
