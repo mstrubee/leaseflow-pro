@@ -5,7 +5,7 @@
 // arma desde cero acá mismo porque el largo depende del contrato (puede ser
 // cualquier cantidad de años) — una plantilla de columnas fijas no sirve.
 //
-// Todo lo que puede expresarse como fórmula lo es (UF, ventas desde el año 6,
+// Todo lo que puede expresarse como fórmula lo es (UF, ventas en régimen,
 // márgenes, EBITDA, impuestos, flujo, TIR/VAN con IRR()/NPV() nativos de
 // Excel) y queda enlazado a las celdas de supuestos de arriba. Dos filas
 // quedan como VALORES calculados (no fórmulas) porque su lógica de origen
@@ -47,6 +47,10 @@ export function addNegocioCompletoSheet(wb: ExcelJS.Workbook, inputs: BCInputs, 
   const sf = inputs.scenario === "opt" ? 1.1 : inputs.scenario === "cons" ? 0.85 : 1.0;
   const fondoPromPct = (inputs.fondoPromocionPct || 0) / 100;
   const fisica = full.fisica;
+  // Primer año calendario cuyas ventas son exactamente las del anterior × (1 +
+  // crecimiento): cuando el anterior ya no tiene meses de los años de operación
+  // 1-4. Antes de eso la venta mensual va como valor, porque mezcla supuestos.
+  const primerAnoFormula = full.years.find((y) => y.year > 5 && full.years[y.year - 2].vidaInicio >= 48)?.year ?? totalYears + 1;
 
   const YEAR0_COL = 2; // B
   const firstYearCol = 3; // C = año 1
@@ -104,7 +108,7 @@ export function addNegocioCompletoSheet(wb: ExcelJS.Workbook, inputs: BCInputs, 
 
   // ── Nota ────────────────────────────────────────────────────────────────
   ws.getCell(r, 1).value =
-    "Filas resaltadas = supuestos editables. Años 1-5 coinciden con el Business Case de la app y con la hoja \"Resumen business case\" (mismo modelo, mismas cifras). \"Venta mensual base\" (años 1-5) y \"Canon UF/m²\" reflejan la maduración de ventas y el escalonamiento de renta cargados en la app al momento de exportar — no se recalculan solas si se editan ahí; el resto de la hoja sí es 100% fórmula. La TIR/VAN de abajo cubren todo el contrato; la TIR/VAN oficial del Business Case es a 5 años (se muestra como referencia).";
+    "Filas resaltadas = supuestos editables. Años 1-5 coinciden con el Business Case de la app y con la hoja \"Resumen business case\" (mismo modelo, mismas cifras). \"Venta mensual base\" (celdas resaltadas) y \"Canon UF/m²\" reflejan la maduración de ventas y el escalonamiento de renta cargados en la app al momento de exportar — no se recalculan solas si se editan ahí; el resto de la hoja sí es 100% fórmula. La TIR/VAN de abajo cubren todo el contrato; la TIR/VAN oficial del Business Case es a 5 años (se muestra como referencia).";
   ws.getCell(r, 1).font = { italic: true, size: 9, color: { argb: "FF666666" } };
   ws.mergeCells(r, 1, r, lastYearCol);
   ws.getRow(r).height = 26;
@@ -144,10 +148,10 @@ export function addNegocioCompletoSheet(wb: ExcelJS.Workbook, inputs: BCInputs, 
     else setFormula(r, c, `${colLetter(c - 1)}${r}`, "0.0%");
   }
   r++;
-  // Años 1-5: venta mensual promedio ANTES del factor de escenario (la
+  // Antes de primerAnoFormula: venta mensual promedio ANTES del factor de escenario (la
   // proyección ya trae el factor aplicado en los ingresos; si se escribiera
   // tal cual, el escenario optimista/conservador se multiplicaría dos veces).
-  // Años 6+: se muestra la venta mensual equivalente (derivada de Ventas anuales,
+  // Después: se muestra la venta mensual equivalente (derivada de Ventas anuales,
   // ver más abajo) — no es un supuesto editable.
   const rowVentaMes = r; setLabel(r, "Venta mensual base (MM/mes, antes de escenario)");
   const rowMesesVenta = r + 1;
@@ -155,7 +159,7 @@ export function addNegocioCompletoSheet(wb: ExcelJS.Workbook, inputs: BCInputs, 
   const rowVentas = r + 3;
   for (let y = 1; y <= totalYears; y++) {
     const c = firstYearCol + y - 1;
-    if (y <= 5) {
+    if (y < primerAnoFormula) {
       const fy = full.years[y - 1];
       setInput(r, c, fy.mesesOperacion > 0 && sf > 0 ? fy.ingresos / fy.mesesOperacion / sf : 0, "#,##0.0");
     } else {
@@ -168,14 +172,13 @@ export function addNegocioCompletoSheet(wb: ExcelJS.Workbook, inputs: BCInputs, 
   for (let y = 1; y <= totalYears; y++) setInput(r, firstYearCol + y - 1, full.years[y - 1].mesesOperacion, "0.0");
   r++;
   setLabel(r, "Factor de escenario"); setInput(r, YEAR0_COL, sf, "0.00"); r++;
-  // Años 1-5: venta mensual × meses × escenario. Años 6+: año anterior ×
-  // (1 + crecimiento) — igual que computeFullTermProjection (que crece sobre
-  // los ingresos del año anterior, no sobre la venta mensual).
+  // Antes de primerAnoFormula: venta mensual × meses × escenario. Después: año
+  // anterior × (1 + crecimiento), que ahí da lo mismo que computeFullTermProjection.
   setLabel(r, "Ventas anuales (MM CLP)"); ws.getRow(r).font = { bold: true };
   for (let y = 1; y <= totalYears; y++) {
     const c = firstYearCol + y - 1;
     const cl = colLetter(c);
-    if (y <= 5) setFormula(r, c, `${cl}${rowVentaMes}*${cl}${rowMesesVenta}*$${y0}$${rowEscenario}`, "#,##0");
+    if (y < primerAnoFormula) setFormula(r, c, `${cl}${rowVentaMes}*${cl}${rowMesesVenta}*$${y0}$${rowEscenario}`, "#,##0");
     else setFormula(r, c, `${colLetter(c - 1)}${r}*(1+${cl}${rowCrecVenta})`, "#,##0");
   }
   r += 2;

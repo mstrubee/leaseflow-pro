@@ -7,6 +7,7 @@
 // archivo aparte para no arriesgar el motor de 5 años ya validado.
 // ============================================================
 import { calcIRR, calcNPV, depreciationSchedule, resolveCanonTiers, resolveOcupMesMM, type AdminConfig, type BCInputs } from "./model";
+import { sum } from "./monthly";
 
 export const FULL_TERM_MAX_YEARS = 40;
 
@@ -31,6 +32,10 @@ function calcUFExtended(base: number, rates: number[], years: number): { starts:
 export interface FullTermYear {
   year: number;
   mesesOperacion: number; // meses de venta del año (12, salvo año 1 parcial)
+  ventasMes: number[]; // venta de cada mes de operación del año, con escenario (suma = ingresos)
+  vidaInicio: number; // meses de operación acumulados al empezar el año
+  mesesPersonal: number; // meses de personal del año (12, salvo año 1)
+  canonUfMeses: number[]; // canon UF vigente en cada mes de renta del año
   mesesRenta: number; // meses de renta del año (12, salvo año 1 parcial) — puede diferir de mesesOperacion si apertura ≠ inicio+gracia
   ventaMensualPromedio: number; // ingresos / mesesOperacion (MM CLP/mes)
   ingresos: number;
@@ -65,16 +70,20 @@ export interface FullTermProjection {
   paybackAnio: number;
 }
 
+/** Duración del contrato en años enteros (5 si no está cargada). */
+export const contractYears = (inputs: BCInputs): number =>
+  Math.min(FULL_TERM_MAX_YEARS, Math.max(1, Math.round(inputs.durContratoAnios || 5)));
+
 /**
  * Extiende las mismas fórmulas de computeBC a toda la duración del contrato
  * (inputs.durContratoAnios), en vez de los 5 años fijos del Business Case.
- * Ventas: después del año 5 de vida del local se asume el régimen (tasa del
- * año 5) sin seguir madurando — mismo criterio que ya usa computeBC
- * (tasaVida clampea al índice 4). UF: después del año 5 repite la última
- * tasa de "Crec. UF anual %" cargada.
+ * Ventas: después del año 5 de operación del local siguen creciendo a la
+ * última tasa de "Crec. Ventas %" cargada. UF: después del año 5 repite la
+ * última tasa de "Crec. UF anual %" cargada.
+ * `totalYears` permite pedir más años calendario que el contrato (lo usa
+ * operatingYears.ts, cuyo último año termina en el año calendario siguiente).
  */
-export function computeFullTermProjection(inputs: BCInputs, admin: AdminConfig): FullTermProjection {
-  const totalYears = Math.min(FULL_TERM_MAX_YEARS, Math.max(1, Math.round(inputs.durContratoAnios || 5)));
+export function computeFullTermProjection(inputs: BCInputs, admin: AdminConfig, totalYears = contractYears(inputs)): FullTermProjection {
   const superficie = inputs.superficie || 0;
   const ufBase = inputs.ufBase || 39485.65;
   const { starts, avgs } = calcUFExtended(ufBase, inputs.ufRates, totalYears);
@@ -146,13 +155,14 @@ export function computeFullTermProjection(inputs: BCInputs, admin: AdminConfig):
   const fondoPromPct = (inputs.fondoPromocionPct || 0) / 100;
 
   let mesRentaCursor = 0;
+  const canonUfMeses: number[][] = [];
   const canonUfPromedioArr = mesesArr.map((m, i) => {
+    canonUfMeses.push([]);
     if (i === 0 || m <= 0) return 0;
     const mesesEnteros = Math.max(1, Math.round(m));
-    let sumaUf = 0;
-    for (let k = 1; k <= mesesEnteros; k++) sumaUf += canonUfForLeaseMonth(mesRentaCursor + k);
+    for (let k = 1; k <= mesesEnteros; k++) canonUfMeses[i].push(canonUfForLeaseMonth(mesRentaCursor + k));
     mesRentaCursor += mesesEnteros;
-    return sumaUf / mesesEnteros;
+    return sum(canonUfMeses[i]) / mesesEnteros;
   });
   const canonArr = canonUfPromedioArr.map((c, i) => (i === 0 ? 0 : round((-c * mesesArr[i] * avgs[i - 1]) / 1e6, 4)));
   const fondoPromocion = canonUfPromedioArr.map((c, i) => (i === 0 ? 0 : round((-c * fondoPromPct * mesesArr[i] * avgs[i - 1]) / 1e6, 4)));
@@ -161,31 +171,26 @@ export function computeFullTermProjection(inputs: BCInputs, admin: AdminConfig):
   const sf = inputs.scenario === "opt" ? 1.1 : inputs.scenario === "cons" ? 0.85 : 1.0;
   const v = inputs.ventaMes || [];
   const ventaVida = [v[0] ?? 60, v[1] ?? 80, v[2] ?? 90, v[3] ?? 95, v[4] ?? 99.75];
-  const tasaVida = (idx: number) => ventaVida[Math.min(Math.max(idx, 0), 4)];
-  // Más allá del año 5, el local ya está en régimen y computeBC no modela
-  // nada más lejos — pero eso no significa que la venta se congele para
-  // siempre: se sigue creciendo a la última tasa de maduración cargada
-  // ("Crec. Ventas %" del año 5, 3% por defecto), igual que ya venía
-  // desacelerando en los años 3-5. Años 1-5 quedan intactos (idéntico a
-  // computeBC, ya verificado) — el cambio de método aplica solo desde el
-  // año 6 en adelante.
+  // Venta mensual por AÑO DE OPERACIÓN (idx 0 = primeros 12 meses desde la
+  // apertura). Años 1-5: el supuesto cargado, idéntico a computeBC. Después no
+  // se congela: sigue creciendo a la última tasa de maduración cargada
+  // ("Crec. Ventas %" del año 5, 3% por defecto). El crecimiento va por año de
+  // operación, no calendario: si se aplicara sobre las ventas del año calendario
+  // 5, que puede mezclar los años de operación 4 y 5, quedaría corto de ahí en
+  // adelante.
   const lastGrowthRate = (inputs.ventaGrowthPct?.[inputs.ventaGrowthPct.length - 1] ?? 0) / 100;
+  const tasaVida = (idx: number) => ventaVida[Math.min(idx, 4)] * Math.pow(1 + lastGrowthRate, Math.max(0, idx - 4));
   let vidaAcumulada = 0;
+  const vidaInicio = [0];
+  const ventasMes: number[][] = [[]];
   const ingresos = [0];
   for (let i = 1; i <= totalYears; i++) {
-    const meses = mesesOperArr[i];
-    if (meses <= 0) { ingresos.push(0); continue; }
-    if (i <= 5) {
-      const anoVidaInicio = Math.floor(vidaAcumulada / 12);
-      const mesesRestantesAnoVida = (anoVidaInicio + 1) * 12 - vidaAcumulada;
-      const ing = meses <= mesesRestantesAnoVida
-        ? tasaVida(anoVidaInicio) * meses
-        : tasaVida(anoVidaInicio) * mesesRestantesAnoVida + tasaVida(anoVidaInicio + 1) * (meses - mesesRestantesAnoVida);
-      ingresos.push(round(ing * sf, 2));
-      vidaAcumulada += meses;
-    } else {
-      ingresos.push(round(ingresos[i - 1] * (1 + lastGrowthRate), 2));
-    }
+    const inicioAno = vidaAcumulada;
+    const meses = Array.from({ length: mesesOperArr[i] }, (_, k) => tasaVida(Math.floor((inicioAno + k) / 12)) * sf);
+    vidaInicio.push(inicioAno);
+    ventasMes.push(meses);
+    ingresos.push(round(sum(meses), 2));
+    vidaAcumulada += meses.length;
   }
 
   const mDir = (inputs.margenDir || 0) / 100;
@@ -244,6 +249,10 @@ export function computeFullTermProjection(inputs: BCInputs, admin: AdminConfig):
     years.push({
       year: i,
       mesesOperacion: mesesOperArr[i],
+      ventasMes: ventasMes[i],
+      vidaInicio: vidaInicio[i],
+      mesesPersonal: i === 1 ? mesesPersonal : 12,
+      canonUfMeses: canonUfMeses[i],
       mesesRenta: mesesArr[i],
       ventaMensualPromedio: mesesOperArr[i] > 0 ? ingresos[i] / mesesOperArr[i] : 0,
       ingresos: ingresos[i],

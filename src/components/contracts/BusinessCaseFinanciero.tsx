@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -29,7 +29,12 @@ import {
   modelYearBounds, modelYearForMonth, EBITDA_TARGET_PCT, ARRIENDO_CAP_PCT, ESCALATION_STEP, ESCALATION_ARROW_STEP,
   type EscalationPreviewYear,
 } from "@/lib/businessCase/escalationSolver";
-import { computeFullTermProjection, type FullTermProjection } from "@/lib/businessCase/fullTermProjection";
+import { computeOperatingYears } from "@/lib/businessCase/operatingYears";
+import { Card, Kpi } from "@/components/contracts/bcCards";
+import { FullTermDialog } from "@/components/contracts/FullTermDialog";
+
+// AutoplanetCaseEditor y SupuestosLines las importan desde acá
+export { Card, Kpi };
 
 interface Props {
   open: boolean;
@@ -95,11 +100,9 @@ export function BusinessCaseFinanciero({ open, onOpenChange, contractId, contrac
   const [optimizePreview, setOptimizePreview] = useState<{
     mode: "crear" | "ajustar"; years: EscalationPreviewYear[]; tiers: BCEscalation[]; aniosNoCubiertos?: number[];
   } | null>(null);
-  const [fullTermData, setFullTermData] = useState<FullTermProjection | null>(null);
-  const handleViewFullTerm = () => {
-    if (!inputs) return;
-    setFullTermData(computeFullTermProjection(inputs, config));
-  };
+  const [fullTermOpen, setFullTermOpen] = useState(false);
+  // Ingresos, Arriendo/Vta % y EBITDA % de Ventas y Supuestos, en el mismo eje que la venta ingresada
+  const operating = useMemo(() => (inputs ? computeOperatingYears(inputs, config, 5) : null), [inputs, config]);
 
   // Arma la propuesta de escalonamiento (crea desde cero si no hay tramos
   // cargados, o ajusta el monto de los ya existentes) y la deja en preview —
@@ -438,7 +441,7 @@ export function BusinessCaseFinanciero({ open, onOpenChange, contractId, contrac
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs whitespace-nowrap">
                     <thead><tr className="text-right text-muted-foreground border-b">
-                      <th className="text-left py-1">Línea</th>{yearCols.map((i) => <th key={i} className="px-2">{i === 0 ? "Año 0" : `Año ${i}`}</th>)}
+                      <th className="text-left py-1">Línea</th>{yearCols.map((i) => <th key={i} className="px-2">{i === 0 ? "Año 0" : `Año ${i}`}{i > 0 && result.anoRenta > 0 && <div className="text-[9px] font-normal">{result.anoRenta + i - 1}</div>}</th>)}
                     </tr></thead>
                     <tbody style={{ backgroundColor: "hsl(173 80% 40% / 0.05)" }}>
                       <SectionRow label="Ingresos y Costos Directos" color="teal" />
@@ -692,10 +695,10 @@ export function BusinessCaseFinanciero({ open, onOpenChange, contractId, contrac
                   ~3-4%/año) y solo convierte a CLP canon/gasto común/personal. */}
               <Card
                 title="Ventas y Supuestos de Crecimiento"
-                sub="Editar cualquiera recalcula el modelo en tiempo real"
+                sub="Por año de operación: Año 1 = primeros 12 meses desde la apertura. Editar cualquiera recalcula el modelo en tiempo real"
                 action={
                   <div className="flex gap-2 shrink-0">
-                    <Button size="sm" variant="outline" className="h-7 gap-1.5 text-xs" onClick={handleViewFullTerm}>
+                    <Button size="sm" variant="outline" className="h-7 gap-1.5 text-xs" onClick={() => setFullTermOpen(true)}>
                       <CalendarRange className="h-3.5 w-3.5" /> Ver negocio completo ({inputs.durContratoAnios || 0} años)
                     </Button>
                     {!ro && (
@@ -717,7 +720,14 @@ export function BusinessCaseFinanciero({ open, onOpenChange, contractId, contrac
                   <table className="text-xs">
                     <thead><tr className="text-muted-foreground">
                       <th className="text-left pr-3 font-normal"></th>
-                      {[1, 2, 3, 4, 5].map((y) => <th key={y} className="px-2 font-normal text-center">Año {y}</th>)}
+                      {[1, 2, 3, 4, 5].map((y) => {
+                        const oy = operating?.years[y - 1];
+                        return (
+                          <th key={y} className="px-2 font-normal text-center whitespace-nowrap">
+                            Año {y}{oy && <div className="text-[9px]">{oy.desde}–{oy.hasta}</div>}
+                          </th>
+                        );
+                      })}
                     </tr></thead>
                     <tbody>
                       <tr>
@@ -733,39 +743,37 @@ export function BusinessCaseFinanciero({ open, onOpenChange, contractId, contrac
                         ))}
                       </tr>
                       <tr>
-                        <td className="pr-3 py-1 whitespace-nowrap text-muted-foreground">Crec. UF anual %</td>
+                        <td className="pr-3 py-1 whitespace-nowrap text-muted-foreground" title="La UF crece por año calendario: la primera columna es el año en que parte el pago de renta">Crec. UF anual % (año calendario)</td>
                         {inputs.ufRates.map((r, i) => (
                           <td key={i} className="px-1 text-center"><NumCell value={r} disabled={ro} onChange={(v) => updateArr("ufRates", i, v)} /></td>
                         ))}
                       </tr>
                       <tr>
                         <td className="pr-3 py-1 whitespace-nowrap text-[10px] text-muted-foreground">Ingresos (MM/año)</td>
-                        {[1, 2, 3, 4, 5].map((y) => (
-                          <td key={y} className="px-1 text-center text-[10px] text-muted-foreground">{fmtMM(result.ingresos[y])}</td>
+                        {[0, 1, 2, 3, 4].map((i) => (
+                          <td key={i} className="px-1 text-center text-[10px] text-muted-foreground">{operating?.years[i] ? fmtMM(operating.years[i].ingresos) : "—"}</td>
                         ))}
                       </tr>
                       <tr>
-                        <td className="pr-3 py-1 whitespace-nowrap text-[10px] text-muted-foreground" title="Canon + Fondo Promoción + Gasto Común, sobre Ingresos del mismo año">Arriendo/Vta %</td>
-                        {[1, 2, 3, 4, 5].map((y) => {
-                          const arriendoTotal = Math.abs(result.canonArr[y]) + Math.abs(result.fondoPromocion[y]) + Math.abs(result.gastoComun[y]);
-                          const ratio = result.ingresos[y] > 0 ? arriendoTotal / result.ingresos[y] : 0;
-                          return (
-                            <td key={y} className="px-1 text-center text-[10px] font-medium text-amber-600">{fmtPct(ratio)}</td>
-                          );
-                        })}
+                        <td className="pr-3 py-1 whitespace-nowrap text-[10px] text-muted-foreground" title="Canon + Fondo Promoción + Gasto Común, sobre Ingresos de los mismos 12 meses">Arriendo/Vta %</td>
+                        {[0, 1, 2, 3, 4].map((i) => (
+                          <td key={i} className="px-1 text-center text-[10px] font-medium text-amber-600">{operating?.years[i] ? fmtPct(operating.years[i].arriendoPct) : "—"}</td>
+                        ))}
                       </tr>
                       <tr>
-                        <td className="pr-3 py-1 whitespace-nowrap text-[10px] text-muted-foreground" title="EBITDA / Ingresos del mismo año">EBITDA / año</td>
-                        {[1, 2, 3, 4, 5].map((y) => {
-                          const ratio = result.ingresos[y] > 0 ? result.ebitda[y] / result.ingresos[y] : 0;
-                          return (
-                            <td key={y} className="px-1 text-center text-[10px] font-medium text-green-700">{fmtPct(ratio)}</td>
-                          );
-                        })}
+                        <td className="pr-3 py-1 whitespace-nowrap text-[10px] text-muted-foreground" title="EBITDA / Ingresos de los mismos 12 meses">EBITDA %</td>
+                        {[0, 1, 2, 3, 4].map((i) => (
+                          <td key={i} className="px-1 text-center text-[10px] font-medium text-green-700">{operating?.years[i] ? fmtPct(operating.years[i].ebitdaPct) : "—"}</td>
+                        ))}
                       </tr>
                     </tbody>
                   </table>
                 </div>
+                <p className="mt-1 text-[10px] text-muted-foreground">
+                  Proyecciones, Retorno (TIR/VAN) y los archivos exportados van por año calendario, por eso sus cifras por año pueden diferir de estas.
+                  {operating && operating.costosPreApertura >= 0.05 &&
+                    ` Acá no se incluyen $${fmtMM(operating.costosPreApertura)} MM de arriendo y personal pagados antes de abrir.`}
+                </p>
               </Card>
 
               <Card title="Márgenes y costos" sub="Conversión a MM CLP/mes (promedio) bajo cada campo">
@@ -852,7 +860,7 @@ export function BusinessCaseFinanciero({ open, onOpenChange, contractId, contrac
                       const sinCambio = Math.abs(y.canonUfM2Propuesto - y.canonUfM2Actual) < 0.001;
                       return (
                         <tr key={y.year} className="border-b border-gray-50">
-                          <td className="py-1.5">Año {y.year}</td>
+                          <td className="py-1.5">Año {y.year}{result && result.anoRenta > 0 ? ` (${result.anoRenta + y.year - 1})` : ""}</td>
                           <td className="text-right px-2">
                             {sinCambio ? fmtMM(y.canonUfM2Actual, 2) : `${fmtMM(y.canonUfM2Actual, 2)} → ${fmtMM(y.canonUfM2Propuesto, 2)}`}
                           </td>
@@ -879,83 +887,7 @@ export function BusinessCaseFinanciero({ open, onOpenChange, contractId, contrac
         </DialogContent>
       </Dialog>
 
-      <Dialog open={!!fullTermData} onOpenChange={(next) => { if (!next) setFullTermData(null); }}>
-        <DialogContent className="max-w-6xl max-h-[92vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Negocio completo — {fullTermData?.totalYears} años (solo visualización)</DialogTitle>
-          </DialogHeader>
-          {fullTermData && (
-            <div className="space-y-4">
-              <p className="text-xs text-muted-foreground">
-                Extiende los mismos supuestos del Business Case (ventas, costos, escalonamiento de renta) a toda la
-                duración del contrato, en vez de los 5 años de Proyecciones/Retorno. Después del año 5 de vida del
-                local, la venta sigue creciendo a la última tasa de maduración cargada (Crec. Ventas % del año 5,
-                {" "}{fmtMM(inputs.ventaGrowthPct?.[4] ?? 0, 1)}% por defecto); la UF sigue creciendo a la última tasa
-                cargada. No se guarda ni reemplaza el Business Case oficial a 5 años.
-              </p>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                <Kpi label="Inversión (MM)" value={`$${fmtMM(fullTermData.totalCapex)}`} />
-                <Kpi label={`TIR (${fullTermData.totalYears} años)`} value={fullTermData.tir != null ? fmtPct(fullTermData.tir) : "N/A"} good={fullTermData.tir != null && fullTermData.tir > (inputs.waccRate || 0) / 100} />
-                <Kpi label="VAN (MM CLP)" value={`$${fmtMM(fullTermData.van)}`} good={fullTermData.van > 0} />
-                <Kpi label="Payback" value={fullTermData.paybackAnio > 0 ? `Año ${fullTermData.paybackAnio}` : `>${fullTermData.totalYears}`} />
-              </div>
-              <Card title="Ventas vs EBITDA" sub={`MM CLP por año — ${fullTermData.totalYears} años`}>
-                <div style={{ height: 260 }}>
-                  <ResponsiveContainer>
-                    <BarChart data={fullTermData.years.map((y) => ({ name: `A${y.year}`, Ventas: y.ingresos, EBITDA: y.ebitda }))}>
-                      <CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="name" fontSize={10} /><YAxis fontSize={11} />
-                      <RTooltip /><Legend />
-                      <Bar dataKey="Ventas" fill="#3b82f6" /><Bar dataKey="EBITDA" fill="#10b981" />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              </Card>
-              <Card title="EBITDA % vs Arriendo/Vta %" sub="Sobre ventas, por año">
-                <div style={{ height: 240 }}>
-                  <ResponsiveContainer>
-                    <LineChart data={fullTermData.years.map((y) => ({ name: `A${y.year}`, "EBITDA %": +(y.ebitdaPct * 100).toFixed(1), "Arriendo %": +(y.arriendoPct * 100).toFixed(1) }))}>
-                      <CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="name" fontSize={10} /><YAxis fontSize={11} unit="%" />
-                      <RTooltip /><Legend />
-                      <Line type="monotone" dataKey="EBITDA %" stroke="#10b981" strokeWidth={2} dot={false} />
-                      <Line type="monotone" dataKey="Arriendo %" stroke="#f59e0b" strokeWidth={2} dot={false} />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
-              </Card>
-              <Card title="Detalle por año" sub="MM CLP">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs whitespace-nowrap">
-                    <thead><tr className="text-right text-muted-foreground border-b">
-                      <th className="text-left py-1">Línea</th>
-                      {fullTermData.years.map((y) => <th key={y.year} className="px-2">Año {y.year}</th>)}
-                    </tr></thead>
-                    <tbody>
-                      <tr className="border-b border-gray-50 text-[10px] text-muted-foreground italic"><td className="text-left py-0.5">Venta mensual promedio</td>{fullTermData.years.map((y) => <td key={y.year} className="text-right px-2 py-0.5">{fmtMM(y.ventaMensualPromedio, 1)}</td>)}</tr>
-                      <tr className="border-b border-gray-50 text-[10px] text-muted-foreground italic"><td className="text-left py-0.5">% incremental</td>{fullTermData.years.map((y, i) => {
-                        const prev = i > 0 ? fullTermData.years[i - 1].ingresos : 0;
-                        const pct = prev > 0 ? y.ingresos / prev - 1 : 0;
-                        return <td key={y.year} className="text-right px-2 py-0.5">{i === 0 ? "—" : fmtPct(pct)}</td>;
-                      })}</tr>
-                      <tr className="border-b border-gray-50 font-semibold"><td className="text-left py-1">Ventas</td>{fullTermData.years.map((y) => <td key={y.year} className="text-right px-2">{fmtMM(y.ingresos)}</td>)}</tr>
-                      <tr className="border-b border-gray-50"><td className="text-left py-1">Margen Contribución</td>{fullTermData.years.map((y) => <td key={y.year} className="text-right px-2">{fmtMM(y.margenCtrib)}</td>)}</tr>
-                      <tr className="border-b border-gray-50"><td className="text-left py-1">Canon Arriendo</td>{fullTermData.years.map((y) => <td key={y.year} className="text-right px-2">{fmtMM(y.canonArr)}</td>)}</tr>
-                      <tr className="border-b border-gray-50 font-semibold"><td className="text-left py-1">EBITDA</td>{fullTermData.years.map((y) => <td key={y.year} className="text-right px-2">{fmtMM(y.ebitda)}</td>)}</tr>
-                      <tr className="border-b border-gray-50 text-[10px] text-muted-foreground italic"><td className="text-left py-0.5">% EBITDA / Ventas</td>{fullTermData.years.map((y) => <td key={y.year} className="text-right px-2 py-0.5">{fmtPct(y.ebitdaPct)}</td>)}</tr>
-                      <tr className="border-b border-gray-50 text-[10px] text-amber-600 font-medium"><td className="text-left py-0.5">Arriendo / Vta %</td>{fullTermData.years.map((y) => <td key={y.year} className="text-right px-2 py-0.5">{fmtPct(y.arriendoPct)}</td>)}</tr>
-                      <tr className="border-b border-gray-50"><td className="text-left py-1">EBIT</td>{fullTermData.years.map((y) => <td key={y.year} className="text-right px-2">{fmtMM(y.ebit)}</td>)}</tr>
-                      <tr className="border-b border-gray-50"><td className="text-left py-1">UDI</td>{fullTermData.years.map((y) => <td key={y.year} className="text-right px-2">{fmtMM(y.udi)}</td>)}</tr>
-                      <tr><td className="text-left py-1">Flujo acumulado</td>{fullTermData.years.map((y) => <td key={y.year} className="text-right px-2">{fmtMM(y.flujoAcumulado)}</td>)}</tr>
-                    </tbody>
-                  </table>
-                </div>
-              </Card>
-            </div>
-          )}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setFullTermData(null)}>Cerrar</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {fullTermOpen && inputs && <FullTermDialog inputs={inputs} config={config} onClose={() => setFullTermOpen(false)} />}
 
       <AlertDialog open={confirmCloseOpen} onOpenChange={setConfirmCloseOpen}>
         <AlertDialogContent>
@@ -975,26 +907,6 @@ export function BusinessCaseFinanciero({ open, onOpenChange, contractId, contrac
   );
 }
 
-export function Kpi({ label, value, sub, good }: { label: string; value: string; sub?: string; good?: boolean }) {
-  return (
-    <div className={`rounded-lg border p-3 ${good ? "border-green-300 bg-green-50/50" : "border-gray-200"}`}>
-      <div className="text-[11px] text-muted-foreground">{label}</div>
-      <div className={`text-lg font-bold ${good ? "text-green-700" : ""}`}>{value}</div>
-      {sub && <div className="text-[10px] text-muted-foreground">{sub}</div>}
-    </div>
-  );
-}
-export function Card({ title, sub, action, children }: { title: string; sub?: string; action?: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <div className="rounded-lg border p-3">
-      <div className="mb-2 flex items-start justify-between gap-3">
-        <div><h3 className="text-sm font-semibold">{title}</h3>{sub && <p className="text-xs text-muted-foreground">{sub}</p>}</div>
-        {action}
-      </div>
-      {children}
-    </div>
-  );
-}
 export function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return <div><Label className="text-xs block min-h-[2rem]">{label}</Label><div className="mt-0.5">{children}</div></div>;
 }

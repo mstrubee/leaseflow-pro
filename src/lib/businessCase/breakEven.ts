@@ -1,4 +1,5 @@
 import type { BCInputs, BCResult } from "./model";
+import { monthLabel, rentMonthWeights, spread, sum } from "./monthly";
 
 // ============================================================
 // Break even operacional MENSUAL del Business Case: venta de un mes con la que
@@ -29,7 +30,7 @@ interface BreakEvenFigures {
 }
 
 export interface BreakEvenMonth extends BreakEvenFigures {
-  label: string; // "sep 27" (o "Mes 9" si el Business Case no tiene fecha de inicio)
+  label: string; // "sep 27" (o "mes 9" si el Business Case no tiene fecha de inicio)
 }
 
 export interface BreakEvenYear extends BreakEvenFigures {
@@ -45,27 +46,11 @@ export interface BreakEvenResult {
   years: BreakEvenYear[];
 }
 
-const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
-const sum = (arr: number[]) => arr.reduce((a, x) => a + x, 0);
-/** Reparte `total` según los pesos (0 si no hay pesos). */
-const spread = (total: number, weights: number[]) => {
-  const w = sum(weights);
-  return weights.map((x) => (w > 0 ? (total * x) / w : 0));
-};
-
 /** Renta (canon + fondo + gasto común) de cada mes calendario del año, ene..dic. Suma lo mismo que computeBC. */
 function rentaPorMes(r: BCResult, year: number): number[] {
-  const mesesRenta = r.mesesArr[year];
-  const primerMes = 12 - Math.ceil(mesesRenta - 1e-9); // la renta corre hasta diciembre
-  const ufPorMes = (r.canonTramos[year] || []).flatMap((t) => Array<number>(t.meses).fill(t.ufMes));
-  const desfase = 12 - ufPorMes.length;
-  // Fracción pagada de cada mes: solo el primero puede ser parcial
-  const fraccion = MESES.map((_, m) => (m < primerMes ? 0 : m === primerMes ? mesesRenta - (11 - primerMes) : 1));
-  const canon = spread(
-    -(r.canonArr[year] + r.fondoPromocion[year]),
-    fraccion.map((f, m) => f * (ufPorMes[Math.max(0, m - desfase)] ?? 0)),
-  );
-  const gastoComun = spread(-r.gastoComun[year], fraccion);
+  const pesos = rentMonthWeights(r.mesesArr[year], (r.canonTramos[year] || []).flatMap((t) => Array<number>(t.meses).fill(t.ufMes)));
+  const canon = spread(-(r.canonArr[year] + r.fondoPromocion[year]), pesos.canon);
+  const gastoComun = spread(-r.gastoComun[year], pesos.gastoComun);
   return canon.map((c, m) => c + gastoComun[m]);
 }
 
@@ -91,8 +76,7 @@ export function computeBreakEven(inputs: BCInputs, r: BCResult): BreakEvenResult
 
     const months = ventas.map((venta, i): BreakEvenMonth => {
       const m = apertura + i;
-      const label = r.anoRenta > 0 ? `${MESES[m]} ${String(r.anoRenta + year - 1).slice(-2)}` : `Mes ${m + 1}`;
-      return { label, ...figures(personalMes + operacionMes + renta[m], venta) };
+      return { label: monthLabel(r.anoRenta, (year - 1) * 12 + m), ...figures(personalMes + operacionMes + renta[m], venta) };
     });
 
     return {
@@ -111,12 +95,12 @@ export function computeBreakEven(inputs: BCInputs, r: BCResult): BreakEvenResult
 }
 
 /** Frase corta: en qué años la venta proyectada cubre (o no) el break even. */
-export function breakEvenSummary({ margenVariable, years }: BreakEvenResult): string {
+export function breakEvenSummary({ margenVariable, years }: BreakEvenResult, yearTitle = (year: number) => `Año ${year}`): string {
   if (margenVariable <= 0) return "Sin break even: los costos que dependen de la venta superan el margen directo.";
   const conVenta = years.filter((y) => y.breakEvenMes !== null);
   if (conVenta.length === 0) return "Sin meses de operación en el horizonte de 5 años.";
   const bajo = conVenta.filter((y) => y.ventaMes < (y.breakEvenMes as number));
   if (bajo.length === 0) return "La venta proyectada cubre el break even en todos los años con operación.";
   if (bajo.length === conVenta.length) return "La venta proyectada no alcanza el break even en ningún año.";
-  return `La venta proyectada no alcanza el break even en: ${bajo.map((y) => `Año ${y.year}`).join(", ")}.`;
+  return `La venta proyectada no alcanza el break even en: ${bajo.map((y) => yearTitle(y.year)).join(", ")}.`;
 }
