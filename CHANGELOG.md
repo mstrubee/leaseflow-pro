@@ -2,6 +2,13 @@
 
 ## [Unreleased] — rama `migration`
 
+### Solicitudes de OC: reservan el monto de sus líneas y las marcan "OC Solicitada" (2026-12-29)
+- Las Solicitudes pendientes no descontaban del disponible CAPEX en "+ Solicitud OC" ni en el árbol del presupuesto,
+  y las líneas quedaban "Sin estado": se podía volver a pedir sobre ellas.
+- Ahora descuentan en todos los selectores y en "Disp.", se vuelve a validar al guardar, y las líneas quedan en
+  "OC Solicitada" (se libera al eliminar; pasa a "Con OC" al convertir). Las antiguas "Sin estado" se marcan al abrir
+  el presupuesto CAPEX del local (usuario con permiso de editar presupuesto). Sin migración.
+
 ### Requerimientos de OC: eliminar pendientes; "Solicitar OC" siempre CAPEX (2026-12-29)
 - Botón para eliminar un Requerimiento de OC Pendiente desde `/purchase-orders`, con el permiso nuevo "Eliminar
   requerimientos de OC pendientes" (Admin > Roles). Libera sus líneas CAPEX y borra plan de pagos y distribución.

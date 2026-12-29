@@ -1,5 +1,8 @@
 import { forwardRef, useEffect, useImperativeHandle, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { trySyncBudgetLineRequestStatus } from "@/lib/ocRequestUsage";
+import { scaleLineAmounts } from "@/lib/ocRequestLines";
+import { loadCapexLineUsage } from "./CentralizedOrderCreator";
 import { capexBudgetOfLines } from "@/lib/capexBudgetOfLines";
 import { SENT_TO_AUTHORIZATION_MESSAGE, isAwaitingAuthorization } from "@/lib/ocRequestAuthorization";
 import { enrichShareData } from "@/lib/shareDataEnrich";
@@ -403,6 +406,31 @@ export const OCRequestCreateDialog = forwardRef<OCRequestCreateDialogHandle, OCR
 
     setCreatingRequest(true);
     try {
+      // CAPEX: no se puede pedir más que lo disponible de las líneas (autorizado menos
+      // OC y Solicitudes pendientes). Un requerimiento ya viene con su monto validado.
+      // UF por línea para la tabla puente: el selector no pide montos por línea.
+      let lineAmounts = validLines.map(l => l.amount);
+      if (budgetType === "capex" && !linesLocked) {
+        const lineIds = validLines.map(l => l.lineId);
+        const [{ data: lineRows, error: linesError }, usage] = await Promise.all([
+          supabase.from("budget_lines").select("id, amount_uf").in("id", lineIds),
+          loadCapexLineUsage(lineIds),
+        ]);
+        if (linesError) throw linesError;
+        const availableByLine = new Map((lineRows || []).map(l => [l.id, Math.max(0, l.amount_uf - (usage[l.id] || 0))]));
+        const available = [...availableByLine.values()].reduce((sum, v) => sum + v, 0);
+        if (totalAmountUf > available + 0.01) {
+          toast({
+            variant: "destructive",
+            title: "Monto excede disponible",
+            description: `El monto supera el disponible de las líneas seleccionadas ($${Math.round(available * currentUfValue).toLocaleString("es-CL")}).`,
+          });
+          return false;
+        }
+        // En proporción al disponible de cada línea, para que ninguna quede sobregirada.
+        lineAmounts = scaleLineAmounts(lineIds.map(id => ({ amountUf: availableByLine.get(id) ?? 0 })), totalAmountUf);
+      }
+
       const { data: { user } } = await supabase.auth.getUser();
       const { number, correlative } = await generateRequestNumber(lineNames);
 
@@ -465,12 +493,15 @@ export const OCRequestCreateDialog = forwardRef<OCRequestCreateDialogHandle, OCR
 
       // Create budget line assignments
       if (requestData) {
-        const lineAssignments = validLines.map(l => ({
+        const lineAssignments = validLines.map((l, i) => ({
           oc_request_id: requestData.id,
           budget_line_id: l.lineId,
-          amount_uf: l.amount
+          amount_uf: lineAmounts[i]
         }));
         await supabase.from("oc_budget_lines").insert(lineAssignments);
+
+        // Las líneas CAPEX quedan en "OC Solicitada".
+        if (!toOpexMaster) await trySyncBudgetLineRequestStatus(validLines.map(l => l.lineId));
 
         // Create payment plans
         if (paymentPlan.length > 0) {

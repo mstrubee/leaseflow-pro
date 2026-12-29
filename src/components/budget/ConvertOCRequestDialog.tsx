@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { trySyncBudgetLineRequestStatus } from "@/lib/ocRequestUsage";
 import {
   Dialog,
   DialogContent,
@@ -465,6 +466,7 @@ export const ConvertOCRequestDialog = ({
           `La OC ${orderNumber} se creó, pero no tienes permiso para marcar la solicitud como convertida. Avísale al administrador.`
         );
       }
+      await trySyncBudgetLineRequestStatus(requestLines.map(l => l.lineId));
 
       toast({
         title: "Solicitud convertida",

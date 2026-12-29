@@ -3,6 +3,7 @@ import * as XLSX from "xlsx";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { SuppliersReturnButton } from "@/components/suppliers/SuppliersReturnButton";
 import { supabase } from "@/integrations/supabase/client";
+import { loadRequestLineIds, trySyncBudgetLineRequestStatus } from "@/lib/ocRequestUsage";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -2004,12 +2005,14 @@ const PurchaseOrdersDashboard = () => {
     
     setDeleting(true);
     try {
+      const lineIds = await loadRequestLineIds(Array.from(selectedRequests));
       const { error } = await supabase
         .from("oc_requests")
         .delete()
         .in("id", Array.from(selectedRequests));
 
       if (error) throw error;
+      await trySyncBudgetLineRequestStatus(lineIds);
 
       toast.success(`${selectedRequests.size} solicitudes eliminadas`);
       setSelectedRequests(new Set());

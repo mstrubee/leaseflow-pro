@@ -1,6 +1,7 @@
 import { Fragment, useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
+import { loadPendingRequestUsage, loadRequestLineIds, trySyncBudgetLineRequestStatus } from "@/lib/ocRequestUsage";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import {
   AlertDialog,
@@ -353,17 +354,15 @@ export const OCRequestViewDialog = ({
         : (reqData.budget_line_id ? [reqData.budget_line_id] : []);
 
       if (assignedLineIds.length > 0) {
-        const [{ data: lineRows }, { data: poRows }, { data: reqRows }] = await Promise.all([
+        const [{ data: lineRows }, { data: poRows }, requested] = await Promise.all([
           supabase.from("budget_lines").select("id, amount_uf").in("id", assignedLineIds),
           supabase.from("purchase_orders").select("amount_uf, budget_line_id").in("budget_line_id", assignedLineIds).is("deleted_at", null),
-          supabase.from("oc_requests").select("id, amount_uf, budget_line_id").in("budget_line_id", assignedLineIds).eq("status", "pending"),
+          loadPendingRequestUsage(assignedLineIds, requestId),
         ]);
         let ceiling = 0;
         for (const line of lineRows || []) {
           const usedByOC = (poRows || []).filter(p => p.budget_line_id === line.id).reduce((s, p) => s + p.amount_uf, 0);
-          const usedByOtherRequests = (reqRows || [])
-            .filter(r => r.budget_line_id === line.id && r.id !== requestId)
-            .reduce((s, r) => s + r.amount_uf, 0);
+          const usedByOtherRequests = requested[line.id] || 0;
           ceiling += Math.max(0, line.amount_uf - usedByOC - usedByOtherRequests);
         }
         setMaxTotalUf(Math.round(ceiling * 10000) / 10000);
@@ -670,7 +669,9 @@ export const OCRequestViewDialog = ({
         c.lines.filter(l => l.lineId && l.amount > 0).map(l => ({ lineId: l.lineId, lineName: l.lineName, amountUf: l.amount })),
       );
       // Mismo modelo que al crear: 1 línea → budget_line_id; 2+ → oc_budget_lines.
+      const previousLineIds = await loadRequestLineIds([request.id]);
       await replaceOCRequestLines(request.id, allLines);
+      await trySyncBudgetLineRequestStatus([...previousLineIds, ...allLines.map(l => l.lineId)]);
 
       // La solicitud queda CAPEX: presupuesto del contrato principal y sin
       // categoría OPEX (una solicitud no puede ser las dos cosas).
@@ -731,6 +732,7 @@ export const OCRequestViewDialog = ({
     try {
       // Limpiar siempre la tabla puente primero — evita dejar filas residuales
       // sin importar si el resultado final es asignación simple o múltiple.
+      const previousLineIds = await loadRequestLineIds([request.id]);
       await supabase.from("oc_budget_lines").delete().eq("oc_request_id", request.id);
 
       if (validLines.length === 1) {
@@ -754,6 +756,8 @@ export const OCRequestViewDialog = ({
         const { error: insertError } = await supabase.from("oc_budget_lines").insert(inserts);
         if (insertError) throw insertError;
       }
+
+      await trySyncBudgetLineRequestStatus([...previousLineIds, ...validLines.map(l => l.lineId)]);
 
       toast({ title: "Asignación de líneas actualizada" });
       setIsEditingLines(false);

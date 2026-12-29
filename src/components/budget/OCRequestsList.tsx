@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import * as XLSX from "xlsx";
 import { supabase } from "@/integrations/supabase/client";
+import { loadRequestLineIds, trySyncBudgetLineRequestStatus } from "@/lib/ocRequestUsage";
 // Card component removed - not in use currently
 import { Button } from "@/components/ui/button";
 import { AUTHORIZATION_LABEL, authorizationStatusOf, isAwaitingAuthorization } from "@/lib/ocRequestAuthorization";
@@ -407,6 +408,7 @@ export const OCRequestsList = ({
         .eq("id", selectedRequest.id);
 
       if (updateError) throw updateError;
+      await trySyncBudgetLineRequestStatus(contractLines.map((l) => l.lineId));
 
       toast({ title: "Solicitud convertida", description: `OC ${convertForm.order_number} creada exitosamente` });
       setShowConvertDialog(false);
@@ -459,12 +461,14 @@ export const OCRequestsList = ({
     if (!selectedRequest) return;
 
     try {
+      const lineIds = await loadRequestLineIds([selectedRequest.id]);
       const { error } = await supabase
         .from("oc_requests")
         .delete()
         .eq("id", selectedRequest.id);
 
       if (error) throw error;
+      await trySyncBudgetLineRequestStatus(lineIds);
 
       toast({ title: "Solicitud eliminada" });
       setShowDeleteDialog(false);
@@ -502,6 +506,7 @@ export const OCRequestsList = ({
 
     setReverting(true);
     try {
+      const revertLineIds = await loadRequestLineIds([selectedRequest.id]);
       if (hasRequerimientoOrigin) {
         const { data, error } = await supabase
           .from("oc_requests")
@@ -525,6 +530,8 @@ export const OCRequestsList = ({
           throw new Error("No se pudo revertir la solicitud (sin permisos suficientes)");
         }
       }
+
+      await trySyncBudgetLineRequestStatus(revertLineIds);
 
       let ocDeleteWarning: string | null = null;
       if (selectedRequest.status === "converted" && selectedRequest.purchase_order_id) {

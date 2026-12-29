@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { loadPendingRequestUsage, trySyncBudgetLineRequestStatus } from "@/lib/ocRequestUsage";
 import { Button } from "@/components/ui/button";
 import { useCloseGuard } from "@/hooks/useCloseGuard";
 import { Input } from "@/components/ui/input";
@@ -287,13 +288,27 @@ export function CapexOCRequiredDialog({
     .filter((l) => l.status === "autorizado")
     .reduce((sum, l) => sum + (l.amount_uf || 0), 0);
   const authorizedTotalClp = convertUFToPesos(authorizedTotalUf);
+  // UF ya reservadas por Solicitudes de OC pendientes sobre estas líneas. `null` mientras
+  // se consulta (o si falla): no se puede guardar el definitivo sin saberlo.
+  const targetLineKey = targetLines.map((l) => l.id).join(",");
+  const [requestedUf, setRequestedUf] = useState<number | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setRequestedUf(null);
+    loadPendingRequestUsage(targetLineKey.split(","))
+      .then((usage) => { if (!cancelled) setRequestedUf(Object.values(usage).reduce((s, v) => s + v, 0)); })
+      .catch((error) => console.error("Error al consultar las Solicitudes de OC pendientes:", error));
+    return () => { cancelled = true; };
+  }, [open, targetLineKey]);
   // Comparar en UF (con la misma tolerancia que ya usa OCRequestDialog.tsx
   // para este mismo tipo de bug) en vez de comparar los CLP ya redondeados:
   // convertUFToPesos redondea cada lado por separado, así que un monto
   // realmente IGUAL al autorizado podía quedar 1 peso por debajo después del
   // redondeo y marcarse como insuficiente sin serlo.
   const montoUf = ufValue > 0 ? montoClp / ufValue : 0;
-  const sufficient = authorizedTotalUf >= montoUf - 0.01;
+  const availableUf = Math.max(0, authorizedTotalUf - (requestedUf ?? 0));
+  const sufficient = requestedUf !== null && availableUf >= montoUf - 0.01;
 
   const handleSave = async (mode: "final" | "temp"): Promise<boolean> => {
     if (!file) return;
@@ -381,6 +396,9 @@ export function CapexOCRequiredDialog({
         toast.error("La cotización se asoció, pero no se pudo actualizar el estado de las líneas");
         return false;
       }
+
+      // Un guardado temporal no debe tapar el "OC Solicitada" de una solicitud pendiente.
+      if (mode === "temp") await trySyncBudgetLineRequestStatus(targetLines.map((l) => l.id));
 
       const statusLabel = mode === "final" ? "OC Requerida" : "Cotizado";
       toast.success(
@@ -615,7 +633,11 @@ export function CapexOCRequiredDialog({
             ) : (
               <div className="flex items-center gap-2 text-sm text-amber-700 bg-amber-50 dark:bg-amber-950/30 rounded-md px-3 py-2">
                 <AlertTriangle className="h-4 w-4 shrink-0" />
-                Monto autorizado es inferior al Requerimiento de OC.
+                {requestedUf === null
+                  ? "Consultando las Solicitudes de OC pendientes…"
+                  : requestedUf > 0
+                  ? `Disponible ${formatCLP(convertUFToPesos(availableUf))}: ya hay Solicitudes de OC pendientes sobre estas líneas.`
+                  : "Monto autorizado es inferior al Requerimiento de OC."}
               </div>
             )}
           </div>

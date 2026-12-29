@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { supabase } from "@/integrations/supabase/client";
+import { loadCapexLineUsage } from "./CentralizedOrderCreator";
+import { loadPendingRequestUsage, syncBudgetLineRequestStatus } from "@/lib/ocRequestUsage";
 import { useCapexLineSelection } from "@/contexts/CapexLineSelectionContext";
 import { cn } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -739,6 +741,50 @@ export const BudgetModule = ({ contractId, serviceContractId, contractName = "",
     })();
     return () => { cancelled = true; };
   }, [budgetType, contractId, selectedYear, ufValue]);
+
+  // Monto (CLP) reservado por Solicitudes de OC pendientes en cada línea CAPEX: también
+  // se descuenta del disponible. De paso marca "OC Solicitada" las líneas que tienen una
+  // solicitud pendiente y quedaron "Sin estado".
+  const [requestedByLineClp, setRequestedByLineClp] = useState<Record<string, number>>({});
+  const repairedBudgetRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (budgetType !== "capex" || !contractId || lines.length === 0) {
+      setRequestedByLineClp({});
+      return;
+    }
+    const ids: string[] = [];
+    const collect = (items: BudgetLine[]) => items.forEach((i) => {
+      ids.push(i.id);
+      if (i.children?.length) collect(i.children);
+    });
+    collect(lines);
+    const budgetId = lines[0].budget_id;
+    let cancelled = false;
+    (async () => {
+      try {
+        const usage = await loadPendingRequestUsage(ids);
+        if (cancelled) return;
+        setRequestedByLineClp(Object.fromEntries(
+          Object.entries(usage).map(([id, uf]) => [id, Math.round(uf * (ufValue || 1))]),
+        ));
+        if (repairedBudgetRef.current === budgetId) return;
+        repairedBudgetRef.current = budgetId;
+        const changed = await syncBudgetLineRequestStatus(Object.keys(usage), { onlyEmpty: true });
+        if (changed > 0 && !cancelled) loadLines(budgetId);
+      } catch (error) {
+        console.error("Error loading solicitudes de OC por línea:", error);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [budgetType, contractId, lines, ufValue]);
+
+  const usedByLineClp = useMemo(() => {
+    if (!consumedByLineClp) return null;
+    const total = { ...consumedByLineClp };
+    Object.entries(requestedByLineClp).forEach(([id, clp]) => { total[id] = (total[id] || 0) + clp; });
+    return total;
+  }, [consumedByLineClp, requestedByLineClp]);
 
   useEffect(() => {
     loadBudgets();
@@ -1601,26 +1647,13 @@ export const BudgetModule = ({ contractId, serviceContractId, contractName = "",
     
     // Calculate available (budget - existing OCs - existing requests)
     try {
-      const [{ data: existingOCs }, { data: existingRequests }] = await Promise.all([
-        supabase
-          .from("purchase_orders")
-          .select("amount_uf")
-          .eq("budget_line_id", budgetLineId)
-          .eq("year", selectedYear),
-        supabase
-          .from("oc_requests")
-          .select("amount_uf")
-          .eq("budget_line_id", budgetLineId)
-          .eq("year", selectedYear)
-          .eq("status", "pending")
-      ]);
-      
-      const usedByOC = (existingOCs || []).reduce((sum, oc) => sum + oc.amount_uf, 0);
-      const usedByRequests = (existingRequests || []).reduce((sum, r) => sum + r.amount_uf, 0);
-      setOcRequestLineAvailable(lineAmount - usedByOC - usedByRequests);
+      const usage = await loadCapexLineUsage([budgetLineId]);
+      setOcRequestLineAvailable(lineAmount - (usage[budgetLineId] || 0));
     } catch (error) {
       console.error("Error calculating available:", error);
-      setOcRequestLineAvailable(lineAmount);
+      setOcRequestLineAvailable(0);
+      toast({ variant: "destructive", title: "Error", description: "No se pudo calcular el disponible de la línea. Intenta nuevamente." });
+      return;
     }
     
     setShowOCRequestDialog(true);
@@ -2702,7 +2735,7 @@ export const BudgetModule = ({ contractId, serviceContractId, contractName = "",
                   setShowMoveDialog(true);
                 }}
                 onReorderLine={!(isClosed || forceReadOnly) && canEditLines ? handleReorderLines : undefined}
-                consumedByLineClp={consumedByLineClp ?? undefined}
+                consumedByLineClp={usedByLineClp ?? undefined}
                 onAddPercentageLine={canEditLines ? handleAddPercentageLine : undefined}
               />
             </div>

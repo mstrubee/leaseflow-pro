@@ -148,6 +148,14 @@ const canEditTasks = parentEdit || hasPermission("gantt_editar_tareas", "edit");
 
 ---
 
+## Solicitudes de OC pendientes: reservan monto
+- Todo cálculo de disponible CAPEX debe incluirlas: `loadCapexLineUsage` (OC + solicitudes) o `loadPendingRequestUsage`
+  (`src/lib/ocRequestUsage.ts`). No contar solo `oc_requests.budget_line_id`: con 2+ líneas viven en `oc_budget_lines`.
+- Quien cree, elimine, reasigne o convierta una solicitud debe llamar a `trySyncBudgetLineRequestStatus` (estado
+  "OC Solicitada" de las líneas).
+
+---
+
 ## Requerimientos de OC
 - Son siempre CAPEX: una solicitud sobre líneas CAPEX toma presupuesto y año de las líneas (`src/lib/capexBudgetOfLines.ts`),
   nunca del año que se esté mirando.

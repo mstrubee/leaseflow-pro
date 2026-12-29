@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { trySyncBudgetLineRequestStatus } from "@/lib/ocRequestUsage";
 import { SENT_TO_AUTHORIZATION_MESSAGE, isAwaitingAuthorization } from "@/lib/ocRequestAuthorization";
 import { enrichShareData } from "@/lib/shareDataEnrich";
 import { resolveFileUrl } from "@/lib/storageUtils";
@@ -404,6 +405,13 @@ export const OCRequestDialog = ({
         if (lineAssignments.length > 0) {
           await supabase.from("oc_budget_lines").insert(lineAssignments);
         }
+      }
+
+      // Las líneas quedan en "OC Solicitada".
+      if (requestData) {
+        await trySyncBudgetLineRequestStatus(
+          useMultipleLines ? selectedLines.filter(l => l.amount > 0).map(l => l.lineId) : [budgetLineId],
+        );
       }
 
       // Create payment plan entries - if no plan defined, create single payment entry
