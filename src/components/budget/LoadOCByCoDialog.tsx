@@ -11,6 +11,7 @@ import { useCebeDistribution, useContractCebeSet } from "@/hooks/useCebeDistribu
 import type { CoContextContract, RequestCoContext } from "@/hooks/useRequestCoContext";
 import { useToast } from "@/hooks/use-toast";
 import { allocationsToRows, loadDistribution } from "@/lib/cebeDistributionStore";
+import { applyAmountEdit, applyPercentEdit, type DistRow } from "@/lib/cebeDistribution";
 import { closeRequest, createRequestLoad, loadedClpOf, requestClpOf } from "@/lib/createRequestLoad";
 import { validateFile } from "@/lib/fileValidation";
 import { extractOrderNumberFromPdf } from "@/lib/pdfOrderNumber";
@@ -96,24 +97,34 @@ export const LoadOCByCoDialog = ({ open, onOpenChange, context, ufValue, reload,
   const contractId = selected?.contract.contractId ?? null;
   const { cebes, isMixed, loading: cebesLoading } = useContractCebeSet(contractId);
   const dist = useCebeDistribution(isMixed ? cebes.map((c) => c.id) : [], amountClp);
-  const appliedDistFor = useRef("");
+  // Reparto de referencia de la opción elegida. Cada monto se calcula desde aquí y no desde el
+  // reparto anterior: al teclear dígito a dígito, reescalar sobre montos ya redondeados lo deforma.
+  const [baseDist, setBaseDist] = useState<{ key: string; rows: DistRow[] }>({ key: "", rows: [] });
   useEffect(() => {
-    if (!open || !isMixed || !contractId || amountClp <= 0 || appliedDistFor.current === coKey) return;
+    if (!open || !isMixed || !contractId) return;
     let cancelled = false;
     const coCebe = selected?.order?.cebe_id;
     (async () => {
       const rows = coCebe && cebes.some((c) => c.id === coCebe)
-        ? cebes.map((c) => ({ cebeId: c.id, amount: c.id === coCebe ? amountClp : 0, source: "manual" as const }))
+        ? cebes.map((c) => ({ cebeId: c.id, amount: c.id === coCebe ? 1_000_000_000 : 0, source: "manual" as const }))
         : allocationsToRows(await loadDistribution({ kind: "request", contractId, id: request.id }));
-      if (cancelled) return;
-      appliedDistFor.current = coKey;
-      dist.reset(rows.length >= 2 ? rows : undefined);
+      if (!cancelled) setBaseDist({ key: coKey, rows });
     })().catch((error) => console.error("No se pudo leer la distribución por CEBE de la solicitud:", error));
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, isMixed, contractId, coKey, cebes, amountClp]);
+  }, [open, isMixed, contractId, coKey, cebes]);
+  useEffect(() => {
+    if (isMixed && baseDist.key === coKey) dist.reset(baseDist.rows.length >= 2 ? baseDist.rows : undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isMixed, baseDist, coKey, amountClp]);
+
+  /** Lo que se edita a mano pasa a ser la referencia. */
+  const editDist = (idx: number, field: "amount" | "percent", value: number) => {
+    const edit = field === "amount" ? applyAmountEdit : applyPercentEdit;
+    setBaseDist({ key: coKey, rows: edit(dist.rows, idx, value, amountClp) });
+  };
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = e.target.files?.[0];
@@ -138,7 +149,7 @@ export const LoadOCByCoDialog = ({ open, onOpenChange, context, ufValue, reload,
   const completes = amountClp >= totalClp - loadedClp && amountClp > 0;
 
   const canSave = !saving && !!selected && !!file && !!orderNumber.trim() && amountClp > 0 &&
-    !cebesLoading && (!isMixed || dist.check.valid);
+    !cebesLoading && (!isMixed || (baseDist.key === coKey && dist.check.valid));
 
   const finish = () => {
     onSuccess?.();
@@ -312,7 +323,7 @@ export const LoadOCByCoDialog = ({ open, onOpenChange, context, ufValue, reload,
 
           {isMixed && (
             <CebeDistributionEditor cebes={cebes} rows={dist.rows} totalClp={amountClp}
-              onEdit={dist.edit} check={dist.check} disabled={saving} />
+              onEdit={editDist} check={dist.check} disabled={saving} />
           )}
 
           {amountClp > 0 && (
