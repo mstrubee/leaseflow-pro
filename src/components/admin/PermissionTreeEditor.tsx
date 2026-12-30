@@ -77,6 +77,8 @@ export const PERMISSION_TREE: TreeNode[] = [
   { id: "opex_edit_amounts", label: "Editar montos OC OPEX", resource: "opex_edit_amounts" },
   // Mismo criterio: se marca "Editar" en el rol que corresponda (p. ej. "Equipo Desarrollo").
   { id: "oc_required_delete", label: "Eliminar requerimientos de OC pendientes", resource: "oc_required_delete" },
+  // Mismo criterio: quién puede usar "Solicitar OC" sobre una solicitud OPEX aprobada.
+  { id: "oc_request_issue", label: "Solicitar OC (OPEX aprobadas)", resource: "oc_request_issue" },
   { id: "capex", label: "CAPEX", resource: "capex" },
   { id: "opex", label: "OPEX", resource: "opex" },
   { id: "suppliers", label: "Proveedores", resource: "suppliers" },

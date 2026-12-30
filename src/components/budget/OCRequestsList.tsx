@@ -4,7 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { loadRequestLineIds, trySyncBudgetLineRequestStatus } from "@/lib/ocRequestUsage";
 // Card component removed - not in use currently
 import { Button } from "@/components/ui/button";
-import { AUTHORIZATION_LABEL, authorizationStatusOf, isAwaitingAuthorization } from "@/lib/ocRequestAuthorization";
+import { AUTHORIZATION_LABEL, AWAITING_ISSUE_LABEL, authorizationStatusOf, isAwaitingAuthorization, isAwaitingIssue } from "@/lib/ocRequestAuthorization";
 import { checkOrderNumberFree } from "@/lib/ocDuplicates";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -724,6 +724,8 @@ export const OCRequestsList = ({
             {filteredRequests.map((request) => {
               const isConverted = request.status === "converted";
               const awaitingAuthorization = !isConverted && isAwaitingAuthorization(request);
+              const awaitingIssue = !isConverted && isAwaitingIssue(request);
+              const inAuthorizationStage = awaitingAuthorization || awaitingIssue;
               return (
                 <TableRow key={request.id} className={isConverted ? "opacity-60" : undefined}>
                   <TableCell>
@@ -764,6 +766,8 @@ export const OCRequestsList = ({
                       >
                         {AUTHORIZATION_LABEL[authorizationStatusOf(request)]}
                       </Badge>
+                    ) : awaitingIssue ? (
+                      <Badge className="bg-green-600 hover:bg-green-600 text-white">{AWAITING_ISSUE_LABEL}</Badge>
                     ) : isAdmin ? (
                       <Badge
                         variant={isConverted ? "default" : "outline"}
@@ -817,9 +821,13 @@ export const OCRequestsList = ({
                         variant="outline"
                         size="sm"
                         onClick={() => handleOpenRequestPdf(request)}
-                        disabled={pdfLoadingId === request.id || awaitingAuthorization}
+                        disabled={pdfLoadingId === request.id || inAuthorizationStage}
                         className="h-7 px-2"
-                        title={awaitingAuthorization ? "Disponible cuando esté autorizada" : "Descargar PDF de la solicitud"}
+                        title={awaitingAuthorization
+                          ? "Disponible cuando esté autorizada"
+                          : awaitingIssue
+                            ? 'Usa "Solicitar OC" en Órdenes de Compra > Solicita Autorización > OPEX'
+                            : "Descargar PDF de la solicitud"}
                       >
                         {pdfLoadingId === request.id
                           ? <Loader2 className="h-3 w-3 animate-spin" />
@@ -836,7 +844,7 @@ export const OCRequestsList = ({
                       </Button>
                       {!isConverted && (
                         <>
-                          {!awaitingAuthorization && <Button
+                          {!inAuthorizationStage && <Button
                             variant="default"
                             size="sm"
                             onClick={() => {

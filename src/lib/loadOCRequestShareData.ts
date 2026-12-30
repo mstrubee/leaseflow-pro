@@ -7,7 +7,7 @@ import { loadDistribution } from "@/lib/cebeDistributionStore";
 import { enrichShareData } from "@/lib/shareDataEnrich";
 import { isMixedLocal, toShareRows } from "@/lib/cebeDistribution";
 import { formatCoGroups, loadContractCoGroups } from "@/lib/requestCoOrders";
-import { isAwaitingAuthorization } from "@/lib/ocRequestAuthorization";
+import { isAwaitingAuthorization, isAwaitingIssue } from "@/lib/ocRequestAuthorization";
 
 interface StoredOCRequest {
   contract_id: string;
@@ -42,7 +42,8 @@ interface StoredOCRequest {
  */
 export async function loadOCRequestShareData(
   requestId: string,
-  opts: { ufValue: number; contractCebe?: string | null }
+  /** forIssue: solo lo usa "Solicitar OC", que muestra la advertencia antes de entregar el documento. */
+  opts: { ufValue: number; contractCebe?: string | null; forIssue?: boolean }
 ): Promise<OCRequestShareData> {
   const { data: reqRow, error: reqError } = await supabase
     .from("oc_requests")
@@ -54,6 +55,9 @@ export async function loadOCRequestShareData(
   // El formato con QR de autenticidad solo existe para solicitudes autorizadas.
   if (isAwaitingAuthorization(reqRow as { authorization_status?: string | null })) {
     throw new Error("La solicitud no está autorizada: el formato se puede descargar una vez aprobada.");
+  }
+  if (!opts.forIssue && isAwaitingIssue(reqRow as { oc_requested_at?: string | null })) {
+    throw new Error('Usa "Solicitar OC" en Solicita Autorización > OPEX > Aprobadas.');
   }
 
   const [lineAssignments, allocationsRes, plansRes, supplierRes] = await Promise.all([

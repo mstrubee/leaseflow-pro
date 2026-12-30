@@ -26,7 +26,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar as CalendarWidget } from "@/components/ui/calendar";
-import { AUTHORIZATION_LABEL, authorizationStatusOf, isAwaitingAuthorization, resubmitOCRequest } from "@/lib/ocRequestAuthorization";
+import { AUTHORIZATION_LABEL, AWAITING_ISSUE_LABEL, authorizationStatusOf, isAwaitingAuthorization, isAwaitingIssue, isInAuthorizationStage, resubmitOCRequest } from "@/lib/ocRequestAuthorization";
 import { formatCLP, cn } from "@/lib/utils";
 import { MultipleLinesSelector } from "./MultipleLinesSelector";
 import { ShareOCRequestDialog } from "./ShareOCRequestDialog";
@@ -1026,7 +1026,11 @@ export const OCRequestViewDialog = ({
       const saved = savedRow as unknown as OCRequest | null;
       setRequest((prev) => (prev ? {
         ...prev, description, supplier_id: supplierId, supplier_name: supplierName, migo_choice: migoChoice,
-        ...(saved && { authorization_status: saved.authorization_status, observation_note: saved.observation_note }),
+        ...(saved && {
+          authorization_status: saved.authorization_status,
+          observation_note: saved.observation_note,
+          oc_requested_at: (saved as { oc_requested_at?: string | null }).oc_requested_at,
+        }),
       } : prev));
 
       toast({ title: "Solicitud actualizada" });
@@ -1036,7 +1040,7 @@ export const OCRequestViewDialog = ({
       // igual que al crearla, pero sin pedir Con Migo/Sin Migo otra vez. Se
       // relee de la base (ya guardada) para que el PDF refleje lo persistido.
       // Sin autorización no hay formato que descargar.
-      if (isAwaitingAuthorization(saved ?? request)) return true;
+      if (isInAuthorizationStage(saved ?? request)) return true;
       try {
         setShareData(await loadOCRequestShareData(request.id, { ufValue, contractCebe }));
       } catch (shareError) {
@@ -1404,6 +1408,9 @@ export const OCRequestViewDialog = ({
                   >
                     {AUTHORIZATION_LABEL[authorizationStatusOf(request)]}
                   </Badge>
+                )}
+                {isAwaitingIssue(request) && (
+                  <Badge className="bg-green-600 hover:bg-green-600 text-white">{AWAITING_ISSUE_LABEL}</Badge>
                 )}
                 {isMultiContract && (
                   <Badge variant="outline" className="text-xs">

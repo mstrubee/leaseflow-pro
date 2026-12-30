@@ -2,6 +2,13 @@
 
 ## [Unreleased] — rama `migration`
 
+### Solicitudes de OC OPEX: paso "Solicitar OC" desde "Aprobadas" (2026-12-30)
+- Al autorizar, la solicitud OPEX queda en "Solicita Autorización > OPEX > Aprobadas" y ya no pasa sola a "Solicitudes
+  de OC". El botón "Solicitar OC" muestra la información, deja descargar o enviar por email y advierte que no se puede
+  reversar; recién entonces pasa a "Solicitudes de OC".
+- "Solicitar OC": admin y rol "Equipo Desarrollo" (permiso nuevo `oc_request_issue`). Las solicitudes anteriores no cambian.
+- **Requiere** aplicar `20261230120000_oc_requests_issue_step.sql`; sin ella la app funciona como antes.
+
 ### Solicitudes de OC: reservan el monto de sus líneas y las marcan "OC Solicitada" (2026-12-29)
 - Las Solicitudes pendientes no descontaban del disponible CAPEX en "+ Solicitud OC" ni en el árbol del presupuesto,
   y las líneas quedaban "Sin estado": se podía volver a pedir sobre ellas.

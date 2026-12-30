@@ -2,7 +2,7 @@ import { useState } from "react";
 import { format, parseISO } from "date-fns";
 import { es } from "date-fns/locale";
 import { toast } from "sonner";
-import { AlertTriangle, Check, Eye, Hourglass, Loader2, Send, Trash2, X } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Eye, FileOutput, Hourglass, Loader2, Send, Trash2, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ContractSearchSelect } from "@/components/contracts/ContractSearchSelect";
 import { LineObservationDialog, RejectAuthorizationDialog } from "@/components/budget/LineRejectionDialogs";
-import { approveOCRequest, authorizationStatusOf, observeOCRequest, resubmitOCRequest } from "@/lib/ocRequestAuthorization";
+import { approveOCRequest, authorizationStatusOf, isAwaitingIssue, observeOCRequest, resubmitOCRequest } from "@/lib/ocRequestAuthorization";
 
 export interface OpexAuthorizationRequest {
   id: string;
@@ -27,6 +27,8 @@ export interface OpexAuthorizationRequest {
   authorization_status?: string | null;
   observation_note?: string | null;
   observed_at?: string | null;
+  oc_requested_at?: string | null;
+  status?: string;
   allocations?: { contract_id: string; contract_name: string; amount_clp: number }[];
 }
 
@@ -39,13 +41,18 @@ interface Props {
   /** Puede corregir y volver a enviar solicitudes ajenas (permiso de gestionar OC). */
   canManage: boolean;
   userId: string | undefined;
+  /** Admin o permiso "Solicitar OC" (rol Equipo Desarrollo). */
+  canIssue: boolean;
+  /** Solicitud cuyo formato se está preparando. */
+  issuingId: string | null;
+  onIssue: (requestId: string) => void;
   onView: (requestId: string) => void;
   onDelete: (requestId: string) => void;
   onChanged: () => void;
 }
 
 export function OpexAuthorizationRequests({
-  requests, contracts, ufValue, formatCLP, isAdmin, canManage, userId, onView, onDelete, onChanged,
+  requests, contracts, ufValue, formatCLP, isAdmin, canManage, userId, canIssue, issuingId, onIssue, onView, onDelete, onChanged,
 }: Props) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [approving, setApproving] = useState<OpexAuthorizationRequest | null>(null);
@@ -55,6 +62,7 @@ export function OpexAuthorizationRequests({
 
   const pending = requests.filter((r) => authorizationStatusOf(r) === "pending");
   const observed = requests.filter((r) => authorizationStatusOf(r) === "observed");
+  const approved = requests.filter(isAwaitingIssue);
 
   const contractName = (id: string) => contracts.find((c) => c.id === id)?.name || "Sin local";
   const localsOf = (r: OpexAuthorizationRequest) =>
@@ -62,11 +70,11 @@ export function OpexAuthorizationRequests({
   const amountOf = (r: OpexAuthorizationRequest) => r.amount_clp || Math.round(r.amount_uf * ufValue);
   const nameOf = (r: OpexAuthorizationRequest) => r.description || r.request_number;
 
-  const run = async (id: string, action: () => Promise<unknown>, success: string) => {
+  const run = async <T,>(id: string, action: () => Promise<T>, success: string | ((result: T) => string)) => {
     setBusyId(id);
     try {
-      await action();
-      toast.success(success);
+      const result = await action();
+      toast.success(typeof success === "string" ? success : success(result));
       return true;
     } catch (error: any) {
       console.error("Error al actualizar la autorización:", error);
@@ -91,7 +99,9 @@ export function OpexAuthorizationRequests({
         previousContractName: contractName(approving.contract_id),
         projectName: approving.project_name,
       } : undefined),
-      'Autorizada: pasó a "Solicitudes de OC > OPEX"',
+      (updated) => isAwaitingIssue(updated as OpexAuthorizationRequest)
+        ? 'Autorizada: quedó en "Aprobadas", falta "Solicitar OC"'
+        : 'Autorizada: pasó a "Solicitudes de OC > OPEX"',
     );
     if (ok) setApproving(null);
   };
@@ -102,11 +112,13 @@ export function OpexAuthorizationRequests({
     if (ok) setRejecting(null);
   };
 
-  const renderTable = (rows: OpexAuthorizationRequest[], isObserved: boolean) => (
+  const TABLE_TITLE = { pending: "Pendientes", approved: "Aprobadas", observed: "Observadas" };
+
+  const renderTable = (rows: OpexAuthorizationRequest[], section: keyof typeof TABLE_TITLE) => (
     <Card>
       <CardHeader className="pb-2">
         <CardTitle className="text-base">
-          {isObserved ? "Observadas" : "Pendientes"} ({rows.length})
+          {TABLE_TITLE[section]} ({rows.length})
         </CardTitle>
       </CardHeader>
       <CardContent>
@@ -133,7 +145,9 @@ export function OpexAuthorizationRequests({
                 <TableCell className="text-sm">{format(parseISO(r.request_date), "dd MMM yyyy", { locale: es })}</TableCell>
                 <TableCell className="text-right font-medium">{formatCLP(amountOf(r))}</TableCell>
                 <TableCell>
-                  {isObserved ? (
+                  {section === "approved" ? (
+                    <Badge className="bg-green-500 hover:bg-green-500 text-white text-[10px]">Autorizado</Badge>
+                  ) : section === "observed" ? (
                     <button type="button" title="Ver observación" onClick={() => setObservation(r)}>
                       <Badge className="bg-red-500 hover:bg-red-600 text-white text-[10px] cursor-pointer">Observado</Badge>
                     </button>
@@ -147,7 +161,7 @@ export function OpexAuthorizationRequests({
                       <Eye className="h-3 w-3" />
                       Ver
                     </Button>
-                    {isObserved && (canManage || (!!userId && r.created_by === userId)) && (
+                    {section === "observed" && (canManage || (!!userId && r.created_by === userId)) && (
                       <Button
                         size="sm"
                         variant="outline"
@@ -159,7 +173,7 @@ export function OpexAuthorizationRequests({
                         Volver a solicitar
                       </Button>
                     )}
-                    {isAdmin && !isObserved && (
+                    {isAdmin && section === "pending" && (
                       <Button
                         size="sm"
                         variant="outline"
@@ -171,7 +185,18 @@ export function OpexAuthorizationRequests({
                         Rechazar
                       </Button>
                     )}
-                    {isAdmin && (
+                    {canIssue && section === "approved" && (
+                      <Button
+                        size="sm"
+                        className="gap-1"
+                        disabled={issuingId === r.id}
+                        onClick={() => onIssue(r.id)}
+                      >
+                        {issuingId === r.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <FileOutput className="h-3 w-3" />}
+                        Solicitar OC
+                      </Button>
+                    )}
+                    {isAdmin && section !== "approved" && (
                       <Button
                         size="sm"
                         className="gap-1"
@@ -220,20 +245,22 @@ export function OpexAuthorizationRequests({
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {renderSummary("Pendientes de Autorización", <Hourglass className="h-4 w-4" />, pending, "text-orange-600")}
+        {renderSummary("Aprobadas por solicitar", <CheckCircle2 className="h-4 w-4" />, approved, "text-green-600")}
         {renderSummary("Observadas", <AlertTriangle className="h-4 w-4" />, observed, "text-red-600")}
       </div>
 
       {requests.length === 0 && (
         <Card>
           <CardContent className="py-12 text-center text-muted-foreground">
-            No hay solicitudes OPEX pidiendo autorización (ni observadas)
+            No hay solicitudes OPEX pendientes, aprobadas por solicitar ni observadas
           </CardContent>
         </Card>
       )}
-      {pending.length > 0 && renderTable(pending, false)}
-      {observed.length > 0 && renderTable(observed, true)}
+      {pending.length > 0 && renderTable(pending, "pending")}
+      {approved.length > 0 && renderTable(approved, "approved")}
+      {observed.length > 0 && renderTable(observed, "observed")}
 
       <Dialog open={!!approving} onOpenChange={(o) => { if (!o && !busyId) setApproving(null); }}>
         <DialogContent className="max-w-md">
