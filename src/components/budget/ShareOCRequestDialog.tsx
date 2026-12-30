@@ -3,6 +3,11 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { OCRequestIssueSummary } from "@/components/budget/OCRequestIssueSummary";
 import { Mail, Download, Loader2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
@@ -58,7 +63,15 @@ interface ShareOCRequestDialogProps {
   requireMigoChoice?: boolean;
   /** id en oc_requests — con requireMigoChoice se usa para persistir la elección apenas se hace. */
   requestId?: string;
+  /**
+   * Modo "Solicitar OC": muestra la información de la solicitud, pide confirmar que no se puede
+   * reversar y, solo cuando el documento ya salió (descargado o enviado), lo registra.
+   */
+  onIssue?: () => Promise<void>;
 }
+
+/** Qué pidió hacer el usuario; en "Solicitar OC" espera la confirmación. */
+type ShareAction = "direct" | "picker" | "email";
 
 /**
  * Se abre justo después de crear una Solicitud de OC, desde cualquiera de
@@ -77,8 +90,9 @@ interface ShareOCRequestDialogProps {
  */
 type MigoChoice = "con" | "sin" | null;
 
-export function ShareOCRequestDialog({ open, onOpenChange, data, requireMigoChoice = true, requestId }: ShareOCRequestDialogProps) {
+export function ShareOCRequestDialog({ open, onOpenChange, data, requireMigoChoice = true, requestId, onIssue }: ShareOCRequestDialogProps) {
   const [recipientEmail, setRecipientEmail] = useState("");
+  const [confirmAction, setConfirmAction] = useState<ShareAction | null>(null);
   const [sending, setSending] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [lastMethod] = useState<ShareMethod>(getLastMethod);
@@ -112,13 +126,29 @@ export function ShareOCRequestDialog({ open, onOpenChange, data, requireMigoChoi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, quotationKey]);
 
+  // Al cerrar (también tras descargar o enviar) no queda nada para la siguiente solicitud.
+  useEffect(() => {
+    if (open) return;
+    setRecipientEmail("");
+    setMigoChoice(null);
+    setConfirmAction(null);
+  }, [open]);
+
   const handleClose = (isOpen: boolean) => {
     if (sending || downloading) return;
-    if (!isOpen) {
-      setRecipientEmail("");
-      setMigoChoice(null);
-    }
     onOpenChange(isOpen);
+  };
+
+  /** Se llama solo cuando el documento ya salió. Si no se puede registrar, sigue en "Aprobadas". */
+  const registerIssue = async () => {
+    if (!onIssue) return;
+    try {
+      await onIssue();
+      toast.success('Solicitud de OC creada: pasó a "Solicitudes de OC > OPEX"');
+    } catch (err: any) {
+      console.error("No se pudo registrar la Solicitud de OC:", err);
+      toast.error(`El documento se generó, pero no se pudo registrar la solicitud: ${err?.message ?? "error"}. Sigue en "Aprobadas"; vuelve a intentarlo.`);
+    }
   };
 
   const handleMigoChoice = (choice: "con" | "sin") => {
@@ -192,6 +222,7 @@ export function ShareOCRequestDialog({ open, onOpenChange, data, requireMigoChoi
       } else {
         toast.success(result === "saved" ? `${what} guardado: ${fileName}` : `${what} descargado: ${fileName}`);
       }
+      await registerIssue();
       onOpenChange(false);
     } catch (err: any) {
       console.error("Error al descargar la Solicitud de OC:", err);
@@ -206,12 +237,10 @@ export function ShareOCRequestDialog({ open, onOpenChange, data, requireMigoChoi
     }
   };
 
+  const isValidEmail = () => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail.trim());
+
   const handleSend = async () => {
     if (!data) return;
-    if (!recipientEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail.trim())) {
-      toast.error("Ingresa un correo válido");
-      return;
-    }
 
     setSending(true);
     try {
@@ -234,6 +263,7 @@ export function ShareOCRequestDialog({ open, onOpenChange, data, requireMigoChoi
 
       rememberMethod("email");
       toast.success(`Solicitud enviada a ${recipientEmail.trim()}`);
+      await registerIssue();
       onOpenChange(false);
     } catch (err: any) {
       console.error("Error al enviar la Solicitud de OC por correo:", err);
@@ -245,12 +275,32 @@ export function ShareOCRequestDialog({ open, onOpenChange, data, requireMigoChoi
         const { blob, fileName } = await buildDownload(quotation.status === "ready" ? quotation.file : null);
         // Directo: aquí ya no hay un clic reciente del usuario, así que el selector "Guardar como" no puede abrirse.
         await downloadOCRequestPdf(blob, fileName, { status: "unsupported" });
+        // En "Solicitar OC" el documento ya quedó en manos del usuario: cuenta como solicitada.
+        if (onIssue) {
+          await registerIssue();
+          onOpenChange(false);
+        }
       } catch (downloadErr) {
         console.error("Además falló la descarga de respaldo:", downloadErr);
       }
     } finally {
       setSending(false);
     }
+  };
+
+  const runAction = (action: ShareAction) => {
+    if (action === "email") void handleSend();
+    else void handleDownload(action);
+  };
+
+  /** Con "Solicitar OC" primero se advierte; la acción corre desde el clic de "Confirmar". */
+  const requestAction = (action: ShareAction) => {
+    if (action === "email" && !isValidEmail()) {
+      toast.error("Ingresa un correo válido");
+      return;
+    }
+    if (onIssue) setConfirmAction(action);
+    else runAction(action);
   };
 
   const busy = sending || downloading;
@@ -262,10 +312,12 @@ export function ShareOCRequestDialog({ open, onOpenChange, data, requireMigoChoi
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="max-w-md">
+      <DialogContent className={onIssue ? "max-w-lg max-h-[90vh] overflow-y-auto" : "max-w-md"}>
         <DialogHeader>
-          <DialogTitle>Compartir Solicitud de OC</DialogTitle>
+          <DialogTitle>{onIssue ? "Solicitar OC" : "Compartir Solicitud de OC"}</DialogTitle>
         </DialogHeader>
+
+        {onIssue && data && <OCRequestIssueSummary data={data} />}
 
         <div className="space-y-2">
           <Label htmlFor="oc-request-share-email">Correo del destinatario</Label>
@@ -318,7 +370,7 @@ export function ShareOCRequestDialog({ open, onOpenChange, data, requireMigoChoi
         <DialogFooter className="flex-col sm:flex-row gap-2 sm:gap-2">
           <Button
             variant={lastMethod === "download" ? "default" : "outline"}
-            onClick={() => handleDownload("direct")}
+            onClick={() => requestAction("direct")}
             disabled={downloadDisabled}
             className="w-full sm:w-auto"
           >
@@ -327,7 +379,7 @@ export function ShareOCRequestDialog({ open, onOpenChange, data, requireMigoChoi
           </Button>
           <Button
             variant={lastMethod === "email" ? "default" : "outline"}
-            onClick={handleSend}
+            onClick={() => requestAction("email")}
             disabled={actionsDisabled}
             className="w-full sm:w-auto"
           >
@@ -341,11 +393,30 @@ export function ShareOCRequestDialog({ open, onOpenChange, data, requireMigoChoi
           variant="link"
           size="sm"
           className="h-auto p-0 text-xs text-muted-foreground self-center"
-          onClick={() => handleDownload("picker")}
+          onClick={() => requestAction("picker")}
           disabled={downloadDisabled}
         >
           Elegir carpeta para guardar…
         </Button>
+
+        <AlertDialog open={confirmAction !== null} onOpenChange={(o) => { if (!o) setConfirmAction(null); }}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Vas a crear la solicitud de OC, esto no se puede reversar</AlertDialogTitle>
+              <AlertDialogDescription>
+                {confirmAction === "email"
+                  ? `Se enviará a ${recipientEmail.trim()} y la solicitud pasará a "Solicitudes de OC".`
+                  : 'Se descargará el archivo y la solicitud pasará a "Solicitudes de OC".'}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancelar</AlertDialogCancel>
+              <AlertDialogAction onClick={() => { if (confirmAction) runAction(confirmAction); }}>
+                Confirmar
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </DialogContent>
     </Dialog>
   );

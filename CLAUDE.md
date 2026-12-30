@@ -140,10 +140,13 @@ const canEditTasks = parentEdit || hasPermission("gantt_editar_tareas", "edit");
 
 ## Solicitudes de OC OPEX: autorización previa
 - Toda solicitud OPEX nueva nace `authorization_status = 'pending'` y va a "Solicita Autorización > OPEX"; solo el admin la
-  autoriza (confirmando el local) u observa. Las observadas se corrigen y se reenvían. Recién aprobada aparece en
-  "Solicitudes de OC > OPEX" y se puede descargar el formato con QR. CAPEX no cambia (se autoriza la línea, no la solicitud).
+  autoriza (confirmando el local) u observa. Las observadas se corrigen y se reenvían. CAPEX no cambia (se autoriza la línea, no la solicitud).
 - Las reglas las impone el trigger `guard_oc_request_authorization` (`20261229120000_oc_requests_opex_authorization.sql`);
   cambiar monto o proveedor de una aprobada sin OC la devuelve a pendiente. Lógica de pantalla: `src/lib/ocRequestAuthorization.ts`.
+- Aprobada ≠ solicitada (`20261230120000_oc_requests_issue_step.sql`): queda en "Solicita Autorización > OPEX > Aprobadas"
+  hasta "Solicitar OC" (admin o permiso `oc_request_issue`, asignado al rol "Equipo Desarrollo"), que advierte que no se
+  puede reversar y registra `oc_requested_at` al descargar o enviar el formato. Solo entonces aparece en "Solicitudes de
+  OC". Usar `isInAuthorizationStage` para excluirlas; `loadOCRequestShareData` solo entrega su formato con `forIssue`.
 - "Nueva OC", "Carga Masiva" y la OC OPEX directa desde el contrato son solo para admin (bloqueo de pantalla, no de base).
 
 ---

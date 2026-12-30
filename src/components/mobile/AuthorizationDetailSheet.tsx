@@ -135,7 +135,7 @@ export function AuthorizationDetailSheet({
               projectName: item.projectName ?? "",
             } : undefined)
           : approveBudgetLine(item.id),
-      "Autorizada",
+      isRequest ? 'Autorizada: falta "Solicitar OC" (en Aprobadas)' : "Autorizada",
     );
 
   const reject = () =>

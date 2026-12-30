@@ -10,7 +10,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { isAwaitingAuthorization } from "@/lib/ocRequestAuthorization";
+import { isAwaitingAuthorization, isAwaitingIssue } from "@/lib/ocRequestAuthorization";
 import { checkOrderNumberFree } from "@/lib/ocDuplicates";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -262,6 +262,11 @@ export const ConvertOCRequestDialog = ({
 
     if (isAwaitingAuthorization(request)) {
       toast({ variant: "destructive", title: "Sin autorización", description: "La solicitud todavía no está autorizada." });
+      return;
+    }
+
+    if (isAwaitingIssue(request)) {
+      toast({ variant: "destructive", title: "Falta Solicitar OC", description: "Primero usa «Solicitar OC» en Solicita Autorización > OPEX > Aprobadas." });
       return;
     }
 

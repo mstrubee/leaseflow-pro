@@ -110,7 +110,7 @@ import { ShareOCRequestDialog } from "@/components/budget/ShareOCRequestDialog";
 import { deleteOCRequirement } from "@/lib/deleteOCRequirement";
 import { loadOCRequestShareData } from "@/lib/loadOCRequestShareData";
 import type { OCRequestShareData } from "@/lib/ocRequestShare";
-import { isAwaitingAuthorization, isOpexOCRequest } from "@/lib/ocRequestAuthorization";
+import { isInAuthorizationStage, isOpexOCRequest, markOCRequestIssued } from "@/lib/ocRequestAuthorization";
 import { fetchQuotationFile } from "@/lib/ocRequestQuotation";
 import { loadApprovedCapexLines } from "@/lib/approvedCapexLines";
 import { chunkArray, fetchAllPages } from "@/lib/supabasePaging";
@@ -184,6 +184,7 @@ interface OCRequest {
   authorized_at?: string | null;
   observation_note?: string | null;
   observed_at?: string | null;
+  oc_requested_at?: string | null;
   created_by?: string | null;
   migo_choice?: string | null;
   request_number: string;
@@ -437,7 +438,7 @@ const PurchaseOrdersDashboard = () => {
   const [authorizationKind, setAuthorizationKind] = useState<BudgetKind>("capex");
   const [opexBudgetIds, setOpexBudgetIds] = useState<Set<string>>(new Set());
   // Formato (PDF con QR) de una solicitud autorizada, abierto desde el listado.
-  const [requestFormat, setRequestFormat] = useState<{ data: OCRequestShareData; requestId: string; requireMigo: boolean } | null>(null);
+  const [requestFormat, setRequestFormat] = useState<{ data: OCRequestShareData; requestId: string; requireMigo: boolean; issue: boolean } | null>(null);
   const [loadingFormatId, setLoadingFormatId] = useState<string | null>(null);
 
   // Edit dialog for OC requests
@@ -1050,11 +1051,12 @@ const PurchaseOrdersDashboard = () => {
   };
 
   // Handle opening edit dialog
-  const handleDownloadFormat = async (req: OCRequest) => {
+  /** `issue`: viene de "Solicitar OC" (Aprobadas); al descargar o enviar, pasa a "Solicitudes de OC". */
+  const handleDownloadFormat = async (req: OCRequest, issue = false) => {
     setLoadingFormatId(req.id);
     try {
-      const data = await loadOCRequestShareData(req.id, { ufValue });
-      setRequestFormat({ data, requestId: req.id, requireMigo: !req.migo_choice });
+      const data = await loadOCRequestShareData(req.id, { ufValue, forIssue: issue });
+      setRequestFormat({ data, requestId: req.id, requireMigo: !req.migo_choice, issue });
     } catch (error: any) {
       console.error("Error preparing request PDF:", error);
       toast.error(error.message || "No se pudo preparar el formato");
@@ -1561,9 +1563,9 @@ const PurchaseOrdersDashboard = () => {
     const currentYear = new Date().getFullYear();
     const currentMonth = new Date().getMonth(); // 0-indexed
     
-    // Las que esperan autorización viven en "Solicita Autorización".
+    // Las que esperan autorización o "Solicitar OC" viven en "Solicita Autorización".
     let filtered = ocRequests.filter(r =>
-      r.year === yearNum && !isAwaitingAuthorization(r) &&
+      r.year === yearNum && !isInAuthorizationStage(r) &&
       isOpexOCRequest(r, opexBudgetIds) === (requestKind === "opex")
     );
 
@@ -1649,7 +1651,7 @@ const PurchaseOrdersDashboard = () => {
   const solicitaYears = useMemo(
     () => [...new Set([
       ...solicitaLines.map((l) => l.year),
-      ...ocRequests.filter(isAwaitingAuthorization).map((r) => r.year),
+      ...ocRequests.filter(isInAuthorizationStage).map((r) => r.year),
     ].filter(Boolean))].sort((a, b) => b - a),
     [solicitaLines, ocRequests]
   );
@@ -1688,11 +1690,11 @@ const PurchaseOrdersDashboard = () => {
     [allSolicitaLines, authorizationKind]
   );
 
-  // Solicitudes OPEX pendientes u observadas (no son líneas: se autoriza la solicitud).
+  // Solicitudes OPEX pendientes, aprobadas sin "Solicitar OC" u observadas (no son líneas: se autoriza la solicitud).
   const opexAuthorizationRequests = useMemo(() => {
     const term = searchTerm.toLowerCase();
     return ocRequests.filter((r) => {
-      if (!isAwaitingAuthorization(r)) return false;
+      if (!isInAuthorizationStage(r)) return false;
       if (solicitaYearFilter !== "todos" && r.year !== parseInt(solicitaYearFilter)) return false;
       const locals = r.allocations?.length ? r.allocations.map((a) => a.contract_id) : [r.contract_id];
       if (solicitaContractFilter !== "todos" && !locals.includes(solicitaContractFilter)) return false;
@@ -1843,7 +1845,7 @@ const PurchaseOrdersDashboard = () => {
     const currentYear = new Date().getFullYear();
     const currentMonth = new Date().getMonth();
     
-    let yearRequests = ocRequests.filter(r => r.year === yearNum && !isAwaitingAuthorization(r));
+    let yearRequests = ocRequests.filter(r => r.year === yearNum && !isInAuthorizationStage(r));
     
     // Apply same visibility rules as filtered list
     if (!isAdmin) {
@@ -5401,6 +5403,12 @@ const PurchaseOrdersDashboard = () => {
                     isAdmin={isAdmin}
                     canManage={isAdmin || canManagePurchaseOrders}
                     userId={user?.id}
+                    canIssue={isAdmin || hasPermission("oc_request_issue", "edit")}
+                    issuingId={loadingFormatId}
+                    onIssue={(requestId) => {
+                      const req = ocRequests.find((r) => r.id === requestId);
+                      if (req) void handleDownloadFormat(req, true);
+                    }}
                     onView={handleEditRequest}
                     onDelete={(requestId) => {
                       setSelectedRequests(new Set([requestId]));
@@ -5854,6 +5862,7 @@ const PurchaseOrdersDashboard = () => {
         data={requestFormat?.data ?? null}
         requestId={requestFormat?.requestId}
         requireMigoChoice={requestFormat?.requireMigo ?? false}
+        onIssue={requestFormat?.issue ? () => markOCRequestIssued(requestFormat.requestId) : undefined}
       />
 
       <AlertDialog
