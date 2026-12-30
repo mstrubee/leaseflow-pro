@@ -35,6 +35,9 @@ import { validateFile } from "@/lib/fileValidation";
 import { uploadFileToMultipleContracts } from "@/lib/repositoryBackup";
 import { insertPurchaseOrderLines, loadOCRequestLineAllocations, scaleLineAmounts } from "@/lib/ocRequestLines";
 import { syncBudgetLineOcStatus } from "@/lib/budgetLineOcStatus";
+import { useRequestCoContext } from "@/hooks/useRequestCoContext";
+import { fetchRequestLoads, tryLinkPurchaseOrderToRequest, type RequestLoad } from "@/lib/ocRequestLoads";
+import { LoadOCByCoDialog } from "./LoadOCByCoDialog";
 
 interface OCRequest {
   id: string;
@@ -170,6 +173,11 @@ export const OCRequestsList = ({
     loadRequests();
   }, [contractId, year, budgetLineId]);
 
+  // Con 2+ Órdenes CO se sube una OC por cada una (LoadOCByCoDialog).
+  const coFlow = useRequestCoContext(showConvertDialog ? selectedRequest?.id : null);
+  // OC ya cargadas a solicitudes que siguen pendientes (carga parcial).
+  const [loadsByRequest, setLoadsByRequest] = useState<Record<string, RequestLoad[]>>({});
+
   const loadRequests = async () => {
     if (!hasLoadedOnce.current) setLoading(true);
     try {
@@ -290,6 +298,12 @@ export const OCRequestsList = ({
       requestsWithType.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
       setRequests(requestsWithType);
+
+      const loads = await fetchRequestLoads(requestsWithType.map((r) => r.id));
+      setLoadsByRequest((loads || []).reduce((acc, l) => {
+        (acc[l.oc_request_id] ??= []).push(l);
+        return acc;
+      }, {} as Record<string, RequestLoad[]>));
     } catch (error) {
       console.error("Error loading OC requests:", error);
     } finally {
@@ -372,6 +386,7 @@ export const OCRequestsList = ({
       if (ocError) throw ocError;
 
       await insertPurchaseOrderLines(ocData.id, contractLines, contractLineAmounts);
+      await tryLinkPurchaseOrderToRequest(ocData.id, selectedRequest.id, contractId, selectedRequest.budget_type === "opex");
 
       // Local mixto: la OC hereda (o define) la distribución por CEBE. También se deja en la
       // solicitud (por si venía sin ella) y se regeneran las sublíneas de su plan de pagos.
@@ -457,10 +472,19 @@ export const OCRequestsList = ({
     if (ocFileInputRef.current) ocFileInputRef.current.value = "";
   };
 
+  /** Una solicitud con OC cargadas no se elimina: las OC quedarían sin su origen. */
+  const blockIfLoaded = async (requestId: string) => {
+    const loads = await fetchRequestLoads([requestId]);
+    if (loads?.length) {
+      throw new Error(`Esta solicitud ya tiene OC cargadas (${loads.map((l) => l.order_number).join(", ")}). Elimínalas primero.`);
+    }
+  };
+
   const handleDelete = async () => {
     if (!selectedRequest) return;
 
     try {
+      if (selectedRequest.status === "pending") await blockIfLoaded(selectedRequest.id);
       const lineIds = await loadRequestLineIds([selectedRequest.id]);
       const { error } = await supabase
         .from("oc_requests")
@@ -507,6 +531,9 @@ export const OCRequestsList = ({
     setReverting(true);
     try {
       const revertLineIds = await loadRequestLineIds([selectedRequest.id]);
+      if (selectedRequest.status === "pending") await blockIfLoaded(selectedRequest.id);
+      // Todas las OC de la solicitud (puede tener una por Orden CO).
+      const loadedIds = (await fetchRequestLoads([selectedRequest.id]) || []).map((l) => l.id);
       if (hasRequerimientoOrigin) {
         const { data, error } = await supabase
           .from("oc_requests")
@@ -534,9 +561,10 @@ export const OCRequestsList = ({
       await trySyncBudgetLineRequestStatus(revertLineIds);
 
       let ocDeleteWarning: string | null = null;
-      if (selectedRequest.status === "converted" && selectedRequest.purchase_order_id) {
+      const orderIds = [...new Set([selectedRequest.purchase_order_id, ...loadedIds].filter(Boolean) as string[])];
+      if (selectedRequest.status === "converted" && orderIds.length > 0) {
         try {
-          await softDeletePurchaseOrder(selectedRequest.purchase_order_id);
+          for (const orderId of orderIds) await softDeletePurchaseOrder(orderId);
         } catch (ocError: any) {
           console.error("Error al eliminar la OC asociada al revertir:", ocError);
           ocDeleteWarning = ocError.message || "No se pudo eliminar automáticamente la OC asociada";
@@ -760,6 +788,12 @@ export const OCRequestsList = ({
                     </div>
                   </TableCell>
                   <TableCell>
+                    {!isConverted && loadsByRequest[request.id] && (
+                      <p className="text-[10px] text-muted-foreground whitespace-nowrap" data-testid="partial-load">
+                        Parcial: {loadsByRequest[request.id].length} OC ·{" "}
+                        {formatCLP(loadsByRequest[request.id].reduce((sum, l) => sum + l.amount_clp, 0))}
+                      </p>
+                    )}
                     {awaitingAuthorization ? (
                       <Badge
                         className={`text-white ${authorizationStatusOf(request) === "observed" ? "bg-red-500 hover:bg-red-500" : "bg-orange-500 hover:bg-orange-500"}`}
@@ -886,7 +920,20 @@ export const OCRequestsList = ({
       )}
 
       {/* Convert to OC Dialog */}
-      <Dialog open={showConvertDialog} onOpenChange={handleConvertDialogChange}>
+      {coFlow.context && (
+        <LoadOCByCoDialog
+          open={showConvertDialog}
+          onOpenChange={handleConvertDialogChange}
+          context={coFlow.context}
+          ufValue={ufValue}
+          reload={coFlow.reload}
+          onSuccess={() => {
+            loadRequests();
+            onRefresh?.();
+          }}
+        />
+      )}
+      <Dialog open={showConvertDialog && !coFlow.loading && !coFlow.context} onOpenChange={handleConvertDialogChange}>
         {/* grid-cols-[minmax(0,1fr)] + min-w-0 en hijos: los nombres largos se parten en vez de salirse del diálogo */}
         <DialogContent className="w-[calc(100%-2rem)] max-w-xl max-h-[90vh] overflow-y-auto grid-cols-[minmax(0,1fr)]">
           <DialogHeader className="pr-6">
@@ -981,11 +1028,13 @@ export const OCRequestsList = ({
             />
           )}
 
+          {coFlow.error && <p className="text-sm text-destructive">{coFlow.error}</p>}
+
           <DialogFooter className="gap-2 sm:gap-0">
             <Button variant="outline" onClick={() => handleConvertDialogChange(false)} disabled={converting}>
               Cancelar
             </Button>
-            <Button onClick={handleConvertToOC} disabled={converting || !convertForm.order_number.trim() || !ocFile || convCebesLoading || (useConvDist && !convDist.check.valid)}>
+            <Button onClick={handleConvertToOC} disabled={converting || !convertForm.order_number.trim() || !ocFile || convCebesLoading || !!coFlow.error || (useConvDist && !convDist.check.valid)}>
               {converting && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
               Crear OC
             </Button>

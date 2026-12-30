@@ -38,6 +38,7 @@ import { PaymentCebeBreakdown } from "./PaymentCebeBreakdown";
 import { RequestCebeDistributionSection } from "./RequestCebeDistributionSection";
 import { useCloseGuard } from "@/hooks/useCloseGuard";
 import { formatCoGroups, loadContractCoGroups } from "@/lib/requestCoOrders";
+import { RequestLoadedOCs } from "./RequestLoadedOCs";
 import { loadDistribution, rescaleStoredDistribution, syncPaymentSublines, type StoredAllocation } from "@/lib/cebeDistributionStore";
 
 interface OCRequest {
@@ -1562,6 +1563,8 @@ export const OCRequestViewDialog = ({
                   </Button>
                 </>
               )}
+
+              <RequestLoadedOCs requestId={request.id} />
 
               {(readOnly || request.status === "converted") && (
                 <div className="space-y-2">

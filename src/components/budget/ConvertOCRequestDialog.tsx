@@ -49,6 +49,9 @@ import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import { useNavigate } from "react-router-dom";
 import { extractOrderNumberFromPdf } from "@/lib/pdfOrderNumber";
+import { useRequestCoContext } from "@/hooks/useRequestCoContext";
+import { tryLinkPurchaseOrderToRequest } from "@/lib/ocRequestLoads";
+import { LoadOCByCoDialog } from "./LoadOCByCoDialog";
 import { OPEX_CATEGORY_REQUIRED_MESSAGE, categoriesForYear, isOpexCategoryRequired, yearFromDate } from "@/lib/opexCategories";
 import { insertPurchaseOrderLines, loadOCRequestLineAllocations, scaleLineAmounts } from "@/lib/ocRequestLines";
 import { syncBudgetLineOcStatus } from "@/lib/budgetLineOcStatus";
@@ -160,6 +163,9 @@ export const ConvertOCRequestDialog = ({
       setPendingDist(null);
     }
   }, [pendingDist, useDist, requestTotalClp, dist.reset]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Con 2+ Órdenes CO se sube una OC por cada una (LoadOCByCoDialog) en vez de este formulario.
+  const coFlow = useRequestCoContext(open ? request?.id : null);
 
   // Load OPEX categories
   useEffect(() => {
@@ -379,6 +385,7 @@ export const ConvertOCRequestDialog = ({
           });
 
           await insertPurchaseOrderLines(ocData.id, allocLines, allocLineAmounts);
+          await tryLinkPurchaseOrderToRequest(ocData.id, request.id, alloc.contract_id, isOpexRequest);
         }
       } else {
         // Single contract: Create one PO
@@ -417,6 +424,7 @@ export const ConvertOCRequestDialog = ({
         if (ocError) throw ocError;
 
         await insertPurchaseOrderLines(singleOcData.id, requestLines, singleLineAmounts);
+        await tryLinkPurchaseOrderToRequest(singleOcData.id, request.id, request.contract_id, isOpexRequest);
 
         // Local mixto: la OC hereda (o define) la distribución por CEBE. También se deja en la
         // solicitud (por si venía sin ella) y se regeneran las sublíneas de su plan de pagos.
@@ -510,6 +518,19 @@ export const ConvertOCRequestDialog = ({
 
   if (!request) return null;
 
+  if (coFlow.context) {
+    return (
+      <LoadOCByCoDialog
+        open={open}
+        onOpenChange={onOpenChange}
+        context={coFlow.context}
+        ufValue={ufValue}
+        reload={coFlow.reload}
+        onSuccess={onSuccess}
+      />
+    );
+  }
+
   return (
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
@@ -528,6 +549,7 @@ export const ConvertOCRequestDialog = ({
         </DialogHeader>
 
         <div className="space-y-4 py-4">
+          {coFlow.error && <p className="text-sm text-destructive">{coFlow.error}</p>}
           {/* Request summary */}
           <div className="grid grid-cols-2 gap-4 p-4 bg-muted/50 rounded-lg">
             <div>
@@ -736,7 +758,7 @@ export const ConvertOCRequestDialog = ({
           <Button variant="outline" onClick={handleClose} disabled={converting}>
             Cancelar
           </Button>
-          <Button onClick={handleConvert} disabled={converting || !orderNumber.trim() || cebesLoading || (useDist && !dist.check.valid)}>
+          <Button onClick={handleConvert} disabled={converting || !orderNumber.trim() || cebesLoading || coFlow.loading || !!coFlow.error || (useDist && !dist.check.valid)}>
             {converting ? (
               <>
                 <Loader2 className="h-4 w-4 mr-2 animate-spin" />

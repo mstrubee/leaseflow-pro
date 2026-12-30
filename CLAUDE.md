@@ -159,6 +159,15 @@ const canEditTasks = parentEdit || hasPermission("gantt_editar_tareas", "edit");
 
 ---
 
+## Varias OC por Solicitud (una por Orden CO)
+- Cada OC creada desde una solicitud guarda `purchase_orders.oc_request_id`, `co_order_id` y `co_number`
+  (`20261231120000_purchase_orders_request_co_link.sql`). `oc_requests.purchase_order_id` no basta: puede haber varias.
+- Con 2+ Órdenes CO entre los contratos de la solicitud se usa `LoadOCByCoDialog`; la solicitud queda `pending` hasta
+  cubrir el monto. Quien calcule reservas debe usar `loadPendingRequestUsage`, que descuenta lo ya cargado.
+- El tope de la Orden CO solo advierte, no bloquea.
+
+---
+
 ## Requerimientos de OC
 - Son siempre CAPEX: una solicitud sobre líneas CAPEX toma presupuesto y año de las líneas (`src/lib/capexBudgetOfLines.ts`),
   nunca del año que se esté mirando.

@@ -6645,6 +6645,8 @@ export type Database = {
             | null
           budget_id: string | null
           budget_line_id: string | null
+          co_number: string | null
+          co_order_id: string | null
           contract_id: string
           created_at: string
           deleted_at: string | null
@@ -6656,6 +6658,7 @@ export type Database = {
           input_currency: string | null
           is_multi_contract: boolean | null
           maintenance_form_ids: string[] | null
+          oc_request_id: string | null
           opex_category_id: string | null
           opex_master_id: string | null
           order_date: string
@@ -6678,6 +6681,8 @@ export type Database = {
             | null
           budget_id?: string | null
           budget_line_id?: string | null
+          co_number?: string | null
+          co_order_id?: string | null
           contract_id: string
           created_at?: string
           deleted_at?: string | null
@@ -6689,6 +6694,7 @@ export type Database = {
           input_currency?: string | null
           is_multi_contract?: boolean | null
           maintenance_form_ids?: string[] | null
+          oc_request_id?: string | null
           opex_category_id?: string | null
           opex_master_id?: string | null
           order_date?: string
@@ -6711,6 +6717,8 @@ export type Database = {
             | null
           budget_id?: string | null
           budget_line_id?: string | null
+          co_number?: string | null
+          co_order_id?: string | null
           contract_id?: string
           created_at?: string
           deleted_at?: string | null
@@ -6722,6 +6730,7 @@ export type Database = {
           input_currency?: string | null
           is_multi_contract?: boolean | null
           maintenance_form_ids?: string[] | null
+          oc_request_id?: string | null
           opex_category_id?: string | null
           opex_master_id?: string | null
           order_date?: string

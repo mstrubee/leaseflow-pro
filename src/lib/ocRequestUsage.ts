@@ -1,6 +1,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import { chunkArray } from "@/lib/supabasePaging";
 import { scaleLineAmounts } from "@/lib/ocRequestLines";
+import { fetchRequestLoads } from "@/lib/ocRequestLoads";
 
 /** Estado de avance de una línea CAPEX con Solicitud de OC pendiente. Lo pone el sistema. */
 export const OC_REQUESTED_STATUS = "OC Solicitada";
@@ -20,6 +21,34 @@ export interface RequestLineRow {
   amount_uf: number | null;
 }
 
+/** Lo que una solicitud pendiente ya tiene cargado en OC: total y por línea (UF). */
+export interface LoadedUsage {
+  totalUf: number;
+  byLine: Record<string, number>;
+}
+
+/**
+ * Descuenta de lo reservado lo que ya está en OC, para no restar dos veces. Primero en la misma
+ * línea; lo que no calce (OC editada o sin líneas) se descuenta en proporción. El resultado suma
+ * total de la solicitud − total cargado, nunca menos de 0.
+ */
+function subtractLoaded(entries: [string, number][], loaded: LoadedUsage): [string, number][] {
+  let matched = 0;
+  const left = { ...loaded.byLine };
+  const rest = entries.map(([lineId, uf]): [string, number] => {
+    const used = Math.min(uf, left[lineId] || 0);
+    left[lineId] = (left[lineId] || 0) - used;
+    matched += used;
+    return [lineId, uf - used];
+  });
+  const restTotal = rest.reduce((sum, [, uf]) => sum + uf, 0);
+  const unmatched = Math.max(0, loaded.totalUf - matched);
+  const factor = restTotal > 0 ? Math.max(0, restTotal - unmatched) / restTotal : 0;
+  return rest
+    .map(([lineId, uf]): [string, number] => [lineId, round4(uf * factor)])
+    .filter(([, uf]) => uf > 0);
+}
+
 /**
  * UF que cada línea tiene reservadas por Solicitudes de OC pendientes.
  *
@@ -30,6 +59,7 @@ export interface RequestLineRow {
 export function computeRequestUsage(
   requests: PendingRequestRow[],
   lineRows: RequestLineRow[],
+  loadedByRequest: Record<string, LoadedUsage> = {},
 ): Record<string, number> {
   const rowsByRequest = new Map<string, RequestLineRow[]>();
   lineRows.forEach((r) => rowsByRequest.set(r.oc_request_id, [...(rowsByRequest.get(r.oc_request_id) ?? []), r]));
@@ -41,12 +71,15 @@ export function computeRequestUsage(
 
   requests.forEach((req) => {
     const rows = rowsByRequest.get(req.id);
-    if (!rows?.length) {
-      if (req.budget_line_id) add(req.budget_line_id, req.amount_uf ?? 0);
-      return;
+    let entries: [string, number][] = [];
+    if (rows?.length) {
+      const amounts = scaleLineAmounts(rows.map((r) => ({ amountUf: r.amount_uf ?? 0 })), req.amount_uf ?? 0);
+      entries = rows.map((r, i): [string, number] => [r.budget_line_id, amounts[i]]);
+    } else if (req.budget_line_id) {
+      entries = [[req.budget_line_id, req.amount_uf ?? 0]];
     }
-    const amounts = scaleLineAmounts(rows.map((r) => ({ amountUf: r.amount_uf ?? 0 })), req.amount_uf ?? 0);
-    rows.forEach((r, i) => add(r.budget_line_id, amounts[i]));
+    const loaded = loadedByRequest[req.id];
+    (loaded ? subtractLoaded(entries, loaded) : entries).forEach(([lineId, uf]) => add(lineId, uf));
   });
   return usage;
 }
@@ -89,8 +122,33 @@ export async function loadPendingRequestUsage(
     lineRows.push(...((rows.data || []) as RequestLineRow[]));
   }
 
-  const usage = computeRequestUsage(requests, lineRows);
+  const usage = computeRequestUsage(requests, lineRows, await loadedUsageOf(requests.map((r) => r.id)));
   return Object.fromEntries(ids.filter((id) => id in usage).map((id) => [id, usage[id]]));
+}
+
+/** Lo ya cargado en OC de cada solicitud (solo las que tienen alguna). */
+async function loadedUsageOf(requestIds: string[]): Promise<Record<string, LoadedUsage>> {
+  const loads = await fetchRequestLoads(requestIds);
+  if (!loads?.length) return {};
+
+  const requestOfOrder = new Map(loads.map((l) => [l.id, l.oc_request_id]));
+  const result: Record<string, LoadedUsage> = {};
+  loads.forEach((l) => {
+    result[l.oc_request_id] ??= { totalUf: 0, byLine: {} };
+    result[l.oc_request_id].totalUf += l.amount_uf || 0;
+  });
+  for (const chunk of chunkArray([...requestOfOrder.keys()], 100)) {
+    const { data, error } = await supabase
+      .from("purchase_order_budget_lines")
+      .select("purchase_order_id, budget_line_id, amount_uf")
+      .in("purchase_order_id", chunk);
+    if (error) throw error;
+    (data || []).forEach((row) => {
+      const { byLine } = result[requestOfOrder.get(row.purchase_order_id) as string];
+      byLine[row.budget_line_id] = (byLine[row.budget_line_id] || 0) + (row.amount_uf || 0);
+    });
+  }
+  return result;
 }
 
 /** Líneas CAPEX de unas solicitudes. Se llama ANTES de eliminarlas o reasignarlas. */
