@@ -102,6 +102,7 @@ import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend, BarChart, Ba
 import { CentralizedOrderCreator, buildHierarchicalCapexLines, loadCapexLineUsage, filterCapexLines, selectableCapexLines, type CapexBudgetLine } from "@/components/budget/CentralizedOrderCreator";
 import { OCRequestViewDialog } from "@/components/budget/OCRequestViewDialog";
 import { ConvertOCRequestDialog } from "@/components/budget/ConvertOCRequestDialog";
+import { fetchRequestLoads, type RequestLoad } from "@/lib/ocRequestLoads";
 import { OCRequestCreateDialog, type OCRequestPrefillDraft } from "@/components/budget/OCRequestCreateDialog";
 import { CapexOCRequiredDialog } from "@/components/budget/CapexOCRequiredDialog";
 import { useBudgetProgressStatuses } from "@/hooks/useBudgetProgressStatuses";
@@ -406,6 +407,8 @@ const PurchaseOrdersDashboard = () => {
   const [showRequestCreator, setShowRequestCreator] = useState(false);
   const [showOrderCreator, setShowOrderCreator] = useState(false);
   const [ocRequests, setOcRequests] = useState<OCRequest[]>([]);
+  // OC ya cargadas a solicitudes que siguen pendientes (una por Orden CO).
+  const [loadsByRequest, setLoadsByRequest] = useState<Record<string, RequestLoad[]>>({});
   const [ocRequiredGroups, setOcRequiredGroups] = useState<OCRequiredGroup[]>([]);
   const [expandedRequired, setExpandedRequired] = useState<Set<string>>(new Set());
   // "Solicitar OC" desde el detalle de un Requerimiento: abre el diálogo de
@@ -845,6 +848,14 @@ const PurchaseOrdersDashboard = () => {
       allocations: requestAllocationsMap.get(req.id) || [],
     }));
     setOcRequests(processedRequests as unknown as OCRequest[]);
+
+    const loads = await fetchRequestLoads(
+      requestsData.filter((r: any) => r.status === "pending").map((r: any) => r.id as string),
+    );
+    setLoadsByRequest((loads || []).reduce((acc, l) => {
+      (acc[l.oc_request_id] ??= []).push(l);
+      return acc;
+    }, {} as Record<string, RequestLoad[]>));
 
     setCapexBudgets(capexBudgetsData.map((budget: any) => ({
       budget_id: budget.id,
@@ -2007,6 +2018,12 @@ const PurchaseOrdersDashboard = () => {
     
     setDeleting(true);
     try {
+      // Una solicitud con OC cargadas no se elimina: las OC quedarían sin su origen.
+      const loaded = await fetchRequestLoads(Array.from(selectedRequests));
+      if (loaded?.length) {
+        toast.error(`Hay solicitudes con OC cargadas (${loaded.map((l) => l.order_number).join(", ")}). Elimina esas OC primero.`);
+        return;
+      }
       const lineIds = await loadRequestLineIds(Array.from(selectedRequests));
       const { error } = await supabase
         .from("oc_requests")
@@ -4923,6 +4940,12 @@ const PurchaseOrdersDashboard = () => {
                                 <Badge variant={req.status === "pending" ? "secondary" : "default"}>
                                   {req.status === "pending" ? "Pendiente" : "Convertida"}
                                 </Badge>
+                                {req.status === "pending" && loadsByRequest[req.id] && (
+                                  <p className="text-[10px] text-muted-foreground whitespace-nowrap mt-0.5">
+                                    Parcial: {loadsByRequest[req.id].length} OC ·{" "}
+                                    {formatCLP(loadsByRequest[req.id].reduce((sum, l) => sum + l.amount_clp, 0))}
+                                  </p>
+                                )}
                               </TableCell>
                               <TableCell>
                                 <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>

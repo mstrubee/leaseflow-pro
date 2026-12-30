@@ -2,6 +2,13 @@
 
 ## [Unreleased] — rama `migration`
 
+### Solicitudes de OC: una OC por cada Orden CO (2026-12-30)
+- Si los contratos de una solicitud CAPEX suman 2 o más Órdenes CO, se sube una OC (PDF, número y monto) por cada una.
+  Muestra el tope de la Orden CO y avisa si queda pasada (no bloquea).
+- La solicitud sigue pendiente hasta que las OC cubran el monto (o se cierre a mano) y solo reserva lo que falta.
+- Con una sola Orden CO nada cambia en pantalla; la OC queda vinculada a ella. Las OC anteriores no cuentan en los topes.
+- **Requiere** aplicar `20261231120000_purchase_orders_request_co_link.sql`; sin ella la app funciona como antes.
+
 ### Solicitudes de OC OPEX: paso "Solicitar OC" desde "Aprobadas" (2026-12-30)
 - Al autorizar, la solicitud OPEX queda en "Solicita Autorización > OPEX > Aprobadas" y ya no pasa sola a "Solicitudes
   de OC". El botón "Solicitar OC" muestra la información, deja descargar o enviar por email y advierte que no se puede
