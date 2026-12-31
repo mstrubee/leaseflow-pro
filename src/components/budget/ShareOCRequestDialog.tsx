@@ -252,8 +252,8 @@ export function ShareOCRequestDialog({ open, onOpenChange, data, requireMigoChoi
       const budget = quotation.status === "ready" ? quotation.file : null;
       const eml = await buildDraftEml({
         to: recipientEmail.trim(),
-        subject: ocRequestEmailSubject(data.lines),
-        body: ocRequestEmailBody(data.lines, { senderName: await loadSenderName(), withQuotation: !!data.quotation }),
+        subject: ocRequestEmailSubject(data),
+        body: ocRequestEmailBody(data, { senderName: await loadSenderName(), withQuotation: !!data.quotation }),
         attachments: budget ? [pdf, budget] : [pdf],
       });
       await downloadOCRequestPdf(eml, pdf.fileName.replace(/\.pdf$/i, "") + ".eml", { status: "unsupported" });
