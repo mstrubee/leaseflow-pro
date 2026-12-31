@@ -2,6 +2,10 @@
 
 ## [Unreleased] — rama `migration`
 
+### «Enviar por correo» prepara un borrador de Outlook (2026-12-31)
+- Descarga un correo (.eml) para OC@gplanet.cl con asunto, mensaje y firma del usuario, y la Solicitud de OC y el
+  presupuesto como adjuntos separados. Se abre y se envía desde Outlook. Reemplaza el envío desde el servidor.
+
 ### Al crear una solicitud desde la línea (2026-12-31)
 - El presupuesto se recarga y muestra el estado "OC Solicitada" y el nuevo disponible.
 - La descarga viene en ZIP con la cotización.

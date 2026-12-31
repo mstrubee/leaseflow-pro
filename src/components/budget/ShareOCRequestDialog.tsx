@@ -11,7 +11,7 @@ import { OCRequestIssueSummary } from "@/components/budget/OCRequestIssueSummary
 import { Mail, Download, Loader2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
-import { fileToBase64 } from "@/lib/fileBase64";
+import { buildDraftEml, ocRequestEmailBody, ocRequestEmailSubject, OC_REQUEST_EMAIL_TO } from "@/lib/ocRequestEmail";
 import { buildOCRequestPdf, ocRequestPdfFileName, downloadOCRequestPdf, pickSaveLocation, type OCRequestShareData, type SaveTarget } from "@/lib/ocRequestShare";
 import { fetchQuotationFile } from "@/lib/ocRequestQuotation";
 import { buildOCRequestZip, ocRequestZipFileName, type QuotationFile } from "@/lib/ocRequestZip";
@@ -76,22 +76,17 @@ type ShareAction = "direct" | "picker" | "email";
 /**
  * Se abre justo después de crear una Solicitud de OC, desde cualquiera de
  * los 3 puntos donde se crean (OCRequestDialog, OCRequestsList,
- * CentralizedOrderCreator). Envía la Solicitud por correo con el PDF
- * adjunto (server-side, vía la edge function send-oc-request-email +
- * Resend) o, si el envío no está disponible o falla, permite descargarla
- * eligiendo dónde guardarla.
+ * CentralizedOrderCreator). Prepara el correo como borrador para Outlook
+ * (con la Solicitud y el presupuesto adjuntos, ver lib/ocRequestEmail) o
+ * permite descargar los archivos.
  *
- * "La vía debe ser mediante email": la única forma de ENVIAR es correo, no
- * WhatsApp ni otro canal. La Web Share API nativa del sistema operativo no
- * permite restringir qué apps aparecen (mostraría todo lo que acepte un
- * archivo, no solo correo), así que en vez de eso el envío lo hace el propio
- * servidor — funciona igual en cualquier dispositivo y garantiza que el
- * único canal sea el correo indicado acá.
+ * "La vía debe ser mediante email": la única forma de ENVIAR es correo. Lo
+ * envía el propio usuario desde su Outlook, así queda en sus «Enviados».
  */
 type MigoChoice = "con" | "sin" | null;
 
 export function ShareOCRequestDialog({ open, onOpenChange, data, requireMigoChoice = true, requestId, onIssue }: ShareOCRequestDialogProps) {
-  const [recipientEmail, setRecipientEmail] = useState("");
+  const [recipientEmail, setRecipientEmail] = useState(OC_REQUEST_EMAIL_TO);
   const [confirmAction, setConfirmAction] = useState<ShareAction | null>(null);
   const [sending, setSending] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -129,7 +124,7 @@ export function ShareOCRequestDialog({ open, onOpenChange, data, requireMigoChoi
   // Al cerrar (también tras descargar o enviar) no queda nada para la siguiente solicitud.
   useEffect(() => {
     if (open) return;
-    setRecipientEmail("");
+    setRecipientEmail(OC_REQUEST_EMAIL_TO);
     setMigoChoice(null);
     setConfirmAction(null);
   }, [open]);
@@ -239,50 +234,41 @@ export function ShareOCRequestDialog({ open, onOpenChange, data, requireMigoChoi
 
   const isValidEmail = () => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail.trim());
 
+  /** Nombre con que se firma el correo: el del usuario conectado. */
+  const loadSenderName = async (): Promise<string> => {
+    const { data: auth } = await supabase.auth.getUser();
+    if (!auth.user) return "";
+    const { data: profile } = await supabase.from("profiles").select("full_name").eq("id", auth.user.id).maybeSingle();
+    return profile?.full_name || auth.user.email || "";
+  };
+
+  /** Descarga el correo ya armado (.eml), con la Solicitud y el presupuesto como adjuntos separados. */
   const handleSend = async () => {
     if (!data) return;
 
     setSending(true);
     try {
-      const blob = await buildBlob();
-      const fileName = ocRequestPdfFileName(data);
-      const file = new File([blob], fileName, { type: "application/pdf" });
-      const pdfBase64 = await fileToBase64(file);
-
-      const { error } = await supabase.functions.invoke("send-oc-request-email", {
-        body: {
-          recipientEmail: recipientEmail.trim(),
-          subject: "Solicitud de OC",
-          bodyText: `Se comparte la Solicitud de OC por ${data.contractNames.join(", ") || "el contrato indicado"}.`,
-          pdfBase64,
-          fileName,
-        },
+      const pdf = { fileName: ocRequestPdfFileName(data), blob: await buildBlob() };
+      const budget = quotation.status === "ready" ? quotation.file : null;
+      const eml = await buildDraftEml({
+        to: recipientEmail.trim(),
+        subject: ocRequestEmailSubject(data.lines),
+        body: ocRequestEmailBody(data.lines, { senderName: await loadSenderName(), withQuotation: !!data.quotation }),
+        attachments: budget ? [pdf, budget] : [pdf],
       });
-
-      if (error) throw error;
+      await downloadOCRequestPdf(eml, pdf.fileName.replace(/\.pdf$/i, "") + ".eml", { status: "unsupported" });
 
       rememberMethod("email");
-      toast.success(`Solicitud enviada a ${recipientEmail.trim()}`);
+      if (budget) {
+        toast.success("Correo preparado: ábrelo desde tus descargas y presiona «Enviar».");
+      } else {
+        toast.warning("Correo preparado SIN presupuesto. Adjúntalo a mano antes de enviar.", { duration: 10_000 });
+      }
       await registerIssue();
       onOpenChange(false);
     } catch (err: any) {
-      console.error("Error al enviar la Solicitud de OC por correo:", err);
-      // No se pudo enviar (Resend sin configurar, caído, o cualquier otro
-      // error) — se descarga el PDF igual para que se pueda mandar a mano,
-      // en vez de dejar al usuario sin nada.
-      toast.error("No se pudo enviar el correo. Se descargará el PDF para enviarlo manualmente.");
-      try {
-        const { blob, fileName } = await buildDownload(quotation.status === "ready" ? quotation.file : null);
-        // Directo: aquí ya no hay un clic reciente del usuario, así que el selector "Guardar como" no puede abrirse.
-        await downloadOCRequestPdf(blob, fileName, { status: "unsupported" });
-        // En "Solicitar OC" el documento ya quedó en manos del usuario: cuenta como solicitada.
-        if (onIssue) {
-          await registerIssue();
-          onOpenChange(false);
-        }
-      } catch (downloadErr) {
-        console.error("Además falló la descarga de respaldo:", downloadErr);
-      }
+      console.error("Error al preparar el correo de la Solicitud de OC:", err);
+      toast.error(`No se pudo preparar el correo: ${err?.message ?? "error"}. Usa «Descargar» y adjunta los archivos a mano.`);
     } finally {
       setSending(false);
     }
@@ -306,7 +292,7 @@ export function ShareOCRequestDialog({ open, onOpenChange, data, requireMigoChoi
   const busy = sending || downloading;
   const preparingQuotation = quotation.status === "loading";
   const actionsDisabled = busy || (requireMigoChoice && migoChoice === null);
-  // Descargar espera a que termine de bajar la cotización (enviar por correo no la usa).
+  // Descargar y enviar esperan a que termine de bajar la cotización: la llevan adjunta.
   const downloadDisabled = actionsDisabled || preparingQuotation;
   const willZip = !!data?.quotation && quotation.status !== "failed";
 
@@ -331,8 +317,8 @@ export function ShareOCRequestDialog({ open, onOpenChange, data, requireMigoChoi
             autoFocus
           />
           <p className="text-xs text-muted-foreground">
-            Se envía con el PDF adjunto. Si el envío no está disponible, se descarga en su lugar.
-            {willZip && " La descarga viene en un ZIP con la Solicitud de OC y la cotización adjunta."}
+            «Enviar por correo» descarga el correo ya armado con los archivos adjuntos: ábrelo y presiona «Enviar» en Outlook.
+            {willZip && " «Descargar ZIP» entrega la Solicitud de OC y la cotización comprimidas."}
           </p>
         </div>
 
@@ -380,7 +366,7 @@ export function ShareOCRequestDialog({ open, onOpenChange, data, requireMigoChoi
           <Button
             variant={lastMethod === "email" ? "default" : "outline"}
             onClick={() => requestAction("email")}
-            disabled={actionsDisabled}
+            disabled={downloadDisabled}
             className="w-full sm:w-auto"
           >
             {sending ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Mail className="h-4 w-4 mr-1" />}

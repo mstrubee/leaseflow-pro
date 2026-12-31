@@ -97,8 +97,14 @@ export async function loadOCRequestShareData(
   // contrato si es multi-contrato (con el monto de cada uno), o una sola si no.
   let lines: OCRequestShareLine[];
   if (lineAssignments.length > 0) {
+    // En el orden en que se eligieron (line_name): la primera es la principal.
+    const chosenOrder = (request.line_name ?? "").split(" + ");
+    const positionOf = (name: string) => {
+      const index = chosenOrder.indexOf(name);
+      return index === -1 ? chosenOrder.length : index;
+    };
     lines = buildShareLines(
-      lineAssignments.map((l) => ({ lineId: l.lineId, lineName: l.lineName, amount: l.amountUf, contractName: nameOf(l.contractId), cebe: cebeOf(l.contractId) })),
+      [...lineAssignments].sort((a, b) => positionOf(a.lineName) - positionOf(b.lineName)).map((l) => ({ lineId: l.lineId, lineName: l.lineName, amount: l.amountUf, contractName: nameOf(l.contractId), cebe: cebeOf(l.contractId) })),
       { totalAmountClp, amountsInClp: false, ufValue: effectiveUf }
     );
   } else if (allocationRows.length > 0) {
