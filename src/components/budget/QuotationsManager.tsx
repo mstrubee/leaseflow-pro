@@ -13,6 +13,16 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { SupplierSelect } from "@/components/suppliers/SupplierSelect";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
+import { fetchQuotationFile, quotationRefFrom } from "@/lib/ocRequestQuotation";
+
+/** Cotización adjunta a una Solicitud de OC de la línea (solo lectura: pertenece a la solicitud). */
+export interface RequestQuotationFile {
+  id: string;
+  requestNumber: string;
+  supplierName: string | null;
+  fileName: string | null;
+  url: string;
+}
 
 interface Quotation {
   id: string;
@@ -34,6 +44,7 @@ interface QuotationsManagerProps {
   ufValue: number;
   formatUF: (value: number) => string;
   onRefresh?: () => void;
+  requestFiles?: RequestQuotationFile[];
 }
 
 export const QuotationsManager = ({
@@ -43,7 +54,8 @@ export const QuotationsManager = ({
   projectName,
   ufValue,
   formatUF,
-  onRefresh
+  onRefresh,
+  requestFiles = []
 }: QuotationsManagerProps) => {
   const [quotations, setQuotations] = useState<Quotation[]>([]);
   const [loading, setLoading] = useState(true);
@@ -217,6 +229,26 @@ export const QuotationsManager = ({
     }
   };
 
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const downloadRequestFile = async (file: RequestQuotationFile) => {
+    setDownloadingId(file.id);
+    try {
+      const fetched = await fetchQuotationFile(quotationRefFrom(file.url, file.fileName));
+      if (!fetched) {
+        toast({ variant: "destructive", title: "Error", description: "No se pudo descargar la cotización" });
+        return;
+      }
+      const href = URL.createObjectURL(fetched.blob);
+      const link = document.createElement("a");
+      link.href = href;
+      link.download = fetched.fileName;
+      link.click();
+      URL.revokeObjectURL(href);
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
   const openFile = async (filePath: string) => {
     const url = await resolveFileUrl(filePath);
     if (url) window.open(url, "_blank", "noopener,noreferrer");
@@ -236,7 +268,7 @@ export const QuotationsManager = ({
       <div className="flex items-center justify-between">
         <h4 className="font-medium text-sm flex items-center gap-2">
           <FileText className="h-4 w-4" />
-          Cotizaciones ({quotations.length})
+          Cotizaciones ({quotations.length + requestFiles.length})
         </h4>
         <Button size="sm" variant="outline" onClick={() => setShowAddDialog(true)} className="gap-1">
           <Plus className="h-3 w-3" />
@@ -244,7 +276,35 @@ export const QuotationsManager = ({
         </Button>
       </div>
 
-      {quotations.length > 0 ? (
+      {requestFiles.length > 0 && (
+        <div className="space-y-1">
+          {requestFiles.map((file) => (
+            <div key={file.id} className="flex items-center justify-between gap-2 rounded border p-2 text-sm">
+              <div className="min-w-0">
+                <p className="truncate">{file.fileName || "Cotización"}</p>
+                <p className="text-xs text-muted-foreground truncate">
+                  Adjunta a la solicitud {file.requestNumber}
+                  {file.supplierName ? ` · ${file.supplierName}` : ""}
+                </p>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 shrink-0"
+                disabled={downloadingId === file.id}
+                onClick={() => downloadRequestFile(file)}
+              >
+                {downloadingId === file.id
+                  ? <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+                  : <Download className="h-3 w-3 mr-1" />}
+                Descargar
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {quotations.length === 0 && requestFiles.length > 0 ? null : quotations.length > 0 ? (
         <Table>
           <TableHeader>
             <TableRow>
@@ -304,7 +364,7 @@ export const QuotationsManager = ({
           <div className="space-y-4">
             <div className="space-y-2">
               <Label>Proveedor *</Label>
-              <SupplierSelect value={form.supplier_id} onChange={handleSupplierChange} />
+              <SupplierSelect value={form.supplier_id} supplierName={form.supplier_name} onChange={handleSupplierChange} />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
