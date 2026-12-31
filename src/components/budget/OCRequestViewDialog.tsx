@@ -2443,6 +2443,7 @@ export const OCRequestViewDialog = ({
       onOpenChange={(o) => { if (!o) setShareData(null); }}
       data={shareData}
       requireMigoChoice={false}
+      onSent={requestClose}
     />
     </>
   );
