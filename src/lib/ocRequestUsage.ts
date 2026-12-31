@@ -126,6 +126,28 @@ export async function loadPendingRequestUsage(
   return Object.fromEntries(ids.filter((id) => id in usage).map((id) => [id, usage[id]]));
 }
 
+/**
+ * UF que CADA solicitud imputa a una línea, con las mismas reglas con que se descuenta del disponible.
+ * No leer `oc_budget_lines.amount_uf` directo: en solicitudes antiguas quedó en 0.
+ */
+export async function loadRequestAmountsForLine(requestIds: string[], lineId: string): Promise<Record<string, number>> {
+  if (requestIds.length === 0) return {};
+  const [reqs, rows] = await Promise.all([
+    supabase.from("oc_requests").select("id, budget_line_id, amount_uf, status").in("id", requestIds),
+    supabase.from("oc_budget_lines").select("oc_request_id, budget_line_id, amount_uf").in("oc_request_id", requestIds),
+  ]);
+  if (reqs.error) throw reqs.error;
+  if (rows.error) throw rows.error;
+  const loaded = await loadedUsageOf((reqs.data || []).filter((r) => r.status === "pending").map((r) => r.id));
+  const lineRows = (rows.data || []) as RequestLineRow[];
+  return Object.fromEntries(
+    (reqs.data || []).map((r) => [
+      r.id,
+      computeRequestUsage([r], lineRows.filter((x) => x.oc_request_id === r.id), loaded)[lineId] ?? 0,
+    ]),
+  );
+}
+
 /** Lo ya cargado en OC de cada solicitud (solo las que tienen alguna). */
 async function loadedUsageOf(requestIds: string[]): Promise<Record<string, LoadedUsage>> {
   const loads = await fetchRequestLoads(requestIds);

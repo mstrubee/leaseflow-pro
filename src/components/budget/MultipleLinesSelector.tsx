@@ -414,6 +414,7 @@ export const MultipleLinesSelector = ({
           {/* Available amount badge only for authorized leaves */}
           {isLeaf && isAuthorized && (
             <Badge variant="outline" className="text-xs">
+              {showClpAmounts && `Autorizado: ${formatCLP!(Math.round(line.amount_uf * (ufValue as number)))} · `}
               Disp: {availableDisplay}
             </Badge>
           )}

@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { loadCapexLineUsage } from "./CentralizedOrderCreator";
-import { loadPendingRequestUsage, syncBudgetLineRequestStatus } from "@/lib/ocRequestUsage";
+import { loadPendingRequestUsage, loadRequestAmountsForLine, syncBudgetLineRequestStatus } from "@/lib/ocRequestUsage";
 import { useCapexLineSelection } from "@/contexts/CapexLineSelectionContext";
 import { cn } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -2123,14 +2123,14 @@ export const BudgetModule = ({ contractId, serviceContractId, contractName = "",
         ? await requestsBaseQuery.or(`budget_line_id.eq.${budgetLineId},id.in.(${junctionReqIds.join(",")})`)
         : await requestsBaseQuery.eq("budget_line_id", budgetLineId);
 
-      // Si la solicitud está repartida entre varias líneas, el monto a
-      // mostrar acá es el de ESTA línea (tabla puente), no el total de la
-      // solicitud completa.
-      const requestsForLine = (requests || []).map((req: any) => {
-        const lineUf = lineUfByReqId.get(req.id);
-        if (lineUf === undefined) return req;
-        return { ...req, amount_uf: lineUf, amount_clp: null };
-      });
+      // Si la solicitud está repartida entre varias líneas, el monto a mostrar acá es el de ESTA
+      // línea, calculado igual que lo que se descuenta del disponible.
+      const amountsByRequest = await loadRequestAmountsForLine((requests || []).map((r: any) => r.id), budgetLineId);
+      const requestsForLine = (requests || []).map((req: any) =>
+        lineUfByReqId.has(req.id) || req.status === "pending"
+          ? { ...req, amount_uf: amountsByRequest[req.id] ?? 0, amount_clp: null }
+          : req,
+      );
       setLineDetailsRequests(requestsForLine as any);
 
       // Requerimientos de OC (oc_quotations) asociados a esta línea -- el
