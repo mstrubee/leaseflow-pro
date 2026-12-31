@@ -2117,7 +2117,7 @@ export const BudgetModule = ({ contractId, serviceContractId, contractName = "",
       // Fetch OC Requests for this line (directo + vía tabla puente)
       const requestsBaseQuery = supabase
         .from("oc_requests")
-        .select("id, request_number, amount_uf, amount_clp, uf_value_at_entry, status, supplier_name, request_date")
+        .select("id, request_number, amount_uf, amount_clp, uf_value_at_entry, status, supplier_name, request_date, quotation_url, quotation_file_name")
         .order("created_at", { ascending: false });
       const { data: requests } = junctionReqIds.length > 0
         ? await requestsBaseQuery.or(`budget_line_id.eq.${budgetLineId},id.in.(${junctionReqIds.join(",")})`)
@@ -3313,6 +3313,15 @@ export const BudgetModule = ({ contractId, serviceContractId, contractName = "",
               ufValue={ufValue}
               formatUF={formatUF}
               onRefresh={onRefresh}
+              requestFiles={(lineDetailsRequests as any[])
+                .filter((req) => req.quotation_url)
+                .map((req) => ({
+                  id: req.id,
+                  requestNumber: req.request_number,
+                  supplierName: req.supplier_name,
+                  fileName: req.quotation_file_name,
+                  url: req.quotation_url,
+                }))}
             />
           </div>
 
@@ -3452,7 +3461,11 @@ export const BudgetModule = ({ contractId, serviceContractId, contractName = "",
         year={selectedYear}
         ufValue={ufValue}
         formatUF={formatUF}
-        onSuccess={onRefresh}
+        onSuccess={() => {
+          // Recarga las líneas para que se vean el estado "OC Solicitada" y el nuevo disponible.
+          if (currentBudget) loadLines(currentBudget.id);
+          onRefresh?.();
+        }}
       />
     </Card>
   );

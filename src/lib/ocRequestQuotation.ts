@@ -16,7 +16,15 @@ export interface OCRequestQuotationRef {
 
 const BUCKET = "repository-files";
 
-const driveFileIdFrom = (url: string | null): string | null => url?.match(/\/file\/d\/([^/?#]+)/)?.[1] ?? null;
+/** Referencia a partir de lo guardado en `oc_requests.quotation_url` (Storage o Drive). */
+export const quotationRefFrom = (url: string, fileName: string | null): OCRequestQuotationRef => {
+  const isStorage = !!extractStoragePath(url);
+  return { fileName, storagePath: isStorage ? url : null, driveUrl: isStorage ? null : url };
+};
+
+// Drive da enlaces de Google Docs (/spreadsheets/d/, /document/d/) para archivos de Office.
+const driveFileIdFrom = (url: string | null): string | null =>
+  url?.match(/\/(?:file|document|spreadsheets|presentation)\/d\/([^/?#]+)/)?.[1] ?? null;
 
 function base64ToBlob(base64: string, mimeType?: string): Blob {
   const binary = atob(base64);
