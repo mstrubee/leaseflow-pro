@@ -2,6 +2,10 @@
 
 ## [Unreleased] — rama `migration`
 
+### Elegir el año del presupuesto al crear una solicitud (2026-12-31)
+- "Nueva Solicitud de OC" (desde Órdenes de Compra y desde la ficha del contrato) y "Nueva OC" de Órdenes de Compra
+  tienen el selector "Año del presupuesto". Antes solo se podía cambiar con el filtro "Año" de la pantalla de atrás.
+
 ### Solicitudes de OC: una OC por cada Orden CO (2026-12-30)
 - Si los contratos de una solicitud CAPEX suman 2 o más Órdenes CO, se sube una OC (PDF, número y monto) por cada una.
   Muestra el tope de la Orden CO y avisa si queda pasada (no bloquea).
