@@ -1,4 +1,5 @@
 import { fileToBase64 } from "@/lib/fileBase64";
+import type { OCRequestShareData } from "@/lib/ocRequestShare";
 
 /**
  * Correo de la Solicitud de OC como borrador .eml: al abrirlo, Outlook de escritorio lo muestra
@@ -7,35 +8,72 @@ import { fileToBase64 } from "@/lib/fileBase64";
 
 export const OC_REQUEST_EMAIL_TO = "OC@gplanet.cl";
 
-export interface OCRequestEmailLine {
-  lineName: string;
-  contractName?: string | null;
-}
-
 export interface EmlAttachment {
   fileName: string;
   blob: Blob;
 }
 
+export interface OCRequestEmailLocal {
+  name: string;
+  cebe?: string | null;
+}
+
+/** Lo que el correo necesita de los datos de la solicitud. */
+export type OCRequestEmailData = Pick<
+  OCRequestShareData,
+  "lines" | "contractNames" | "contractCebe" | "cebeByCompany" | "emailLocals"
+>;
+
+const listInSpanish = (items: string[]): string =>
+  items.length > 1 ? `${items.slice(0, -1).join(", ")} y ${items[items.length - 1]}` : items[0] ?? "";
+
+/** Locales de la solicitud con su CEBE, sin repetir la palabra "Local" si el nombre ya la trae. */
+function localsOf(data: OCRequestEmailData): OCRequestEmailLocal[] {
+  const bare = (name: string) => name.trim().replace(/^local\s+/i, "");
+  if (data.emailLocals?.length) return data.emailLocals.map((l) => ({ ...l, name: bare(l.name) }));
+
+  const names = [...new Set(data.contractNames.filter(Boolean))];
+  const lineCebes = (contractName: string | null) =>
+    [...new Set(
+      data.lines
+        .filter((l) => contractName === null || l.contractName === contractName)
+        .map((l) => l.cebe)
+        .filter(Boolean),
+    )].join(", ");
+  return names.map((name) => ({
+    name: bare(name),
+    cebe: names.length > 1
+      ? lineCebes(name)
+      : data.contractCebe || data.cebeByCompany?.map((c) => c.cebes).join(", ") || lineCebes(null),
+  }));
+}
+
 /** La primera línea es la principal (desde la que se creó la solicitud). */
-export function ocRequestEmailSubject(lines: OCRequestEmailLine[]): string {
-  const names = [...new Set(lines.map((l) => l.lineName))];
-  return `Solicitud OC - "${names[0] ?? ""}"${names.length > 1 ? " y Otros" : ""}`;
+export function ocRequestEmailSubject(data: OCRequestEmailData): string {
+  const lines = [...new Set(data.lines.map((l) => l.lineName))];
+  const locals = localsOf(data).map((l) => l.name);
+  const where = locals.length ? `, ${locals.length > 1 ? "Locales" : "Local"} ${listInSpanish(locals)}` : "";
+  return `Solicitud OC - ${lines[0] ?? ""}${lines.length > 1 ? " y Otros" : ""}${where}`;
 }
 
 export function ocRequestEmailBody(
-  lines: OCRequestEmailLine[],
+  data: OCRequestEmailData,
   { senderName, withQuotation }: { senderName: string; withQuotation: boolean },
 ): string {
+  const locals = localsOf(data);
   // Con varios locales se indica cuál, para que no se repitan ítems iguales sin distinguirse.
-  const multiContract = new Set(lines.map((l) => l.contractName).filter(Boolean)).size > 1;
   const items = [...new Set(
-    lines.map((l) => (multiContract && l.contractName ? `${l.lineName} (${l.contractName})` : l.lineName)),
+    data.lines.map((l) => (locals.length > 1 && l.contractName ? `${l.lineName} (${l.contractName})` : l.lineName)),
   )];
-  const attached = withQuotation ? "la Solicitud de OC y el presupuesto correspondiente" : "la Solicitud de OC";
+  const attached = withQuotation ? "la Solicitud de OC y el presupuesto correspondiente" : "la Solicitud de OC correspondiente";
+  const where = locals.length === 0
+    ? ""
+    : locals.length === 1
+      ? ` al local ${locals[0].name}${locals[0].cebe ? `, CEBE ${locals[0].cebe}` : ""}`
+      : ` a los locales ${listInSpanish(locals.map((l) => (l.cebe ? `${l.name} (CEBE ${l.cebe})` : l.name)))}`;
   return [
     "Estimados,",
-    `Adjunto ${attached} para la generación de OC por el siguiente detalle:`,
+    `Adjunto ${attached}${where}, para la generación de OC por el siguiente detalle:`,
     "",
     ...items.map((item) => `* ${item}`),
     "",

@@ -48,6 +48,8 @@ export interface OCRequestShareData {
   supplierRut?: string | null;
   /** CEBE del contrato (campo personalizado), mostrado debajo del nombre del contrato. */
   contractCebe?: string | null;
+  /** Locales reales para el correo, cuando `contractNames` puede traer el nombre de un proyecto. */
+  emailLocals?: { name: string; cebe?: string | null }[];
   /** CEBE de cada empresa del contrato. Si viene, la fila "CONTRATO(S)" lo identifica por empresa. */
   cebeByCompany?: { company: string; cebes: string }[] | null;
   /** Local mixto (2+ CEBE): reparto del gasto por CEBE. Si viene, el PDF agrega la tabla de distribución. */

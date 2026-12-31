@@ -160,7 +160,18 @@ export async function loadOCRequestShareData(
   const coGroups = isOpex ? [] : await loadContractCoGroups(allocationRows.length > 0 ? allocationRows.map((a) => a.contract_id) : [request.contract_id]);
   const coOrderNumbers = isOpex ? null : formatCoGroups(coGroups) ?? request.co_order_numbers ?? null;
 
+  const localIds = [...new Set(
+    allocationRows.length > 0
+      ? allocationRows.map((a) => a.contract_id)
+      : lineAssignments.length > 0 ? lineAssignments.map((l) => l.contractId) : [request.contract_id],
+  )];
+  const emailLocals = localIds.flatMap((id) => {
+    const name = nameOf(id);
+    return name ? [{ name, cebe: localIds.length > 1 ? cebeOf(id) : headerCebe }] : [];
+  });
+
   const shareData: OCRequestShareData = {
+    emailLocals,
     requestDate: request.request_date,
     currency: "CLP",
     contractNames: allocationNames.length > 0 ? allocationNames : [request.project_name].filter((n): n is string => !!n),
