@@ -314,7 +314,7 @@ export const OCRequestDialog = ({
         toast({ 
           variant: "destructive", 
           title: "Monto excede disponible", 
-          description: `El monto ($${Math.round(totalAmountUf * ufValue).toLocaleString("es-CL")}) supera el disponible ($${Math.round(lineAvailable * ufValue).toLocaleString("es-CL")})` 
+          description: `El monto ($${Math.round(totalAmountUf * ufValue).toLocaleString("es-CL")}) supera el disponible ($${Math.round(Math.max(0, lineAvailable) * ufValue).toLocaleString("es-CL")}). La línea tiene $${Math.round(lineBudget * ufValue).toLocaleString("es-CL")} autorizados y $${Math.round(Math.max(0, lineBudget - lineAvailable) * ufValue).toLocaleString("es-CL")} ya tomados por OC o solicitudes.`
         });
         return false;
       }
@@ -773,6 +773,11 @@ export const OCRequestDialog = ({
             ) : (
               <div className="p-4 bg-muted/30 rounded-lg text-center text-sm text-muted-foreground">
                 La solicitud se asignará a la línea: <strong>{lineName}</strong>
+                <p className="mt-1 font-medium text-foreground" data-testid="line-balance">
+                  Autorizado: ${Math.round(lineBudget * ufValue).toLocaleString("es-CL")} · Ya tomado por OC y solicitudes:
+                  ${Math.round(Math.max(0, lineBudget - lineAvailable) * ufValue).toLocaleString("es-CL")} · Disponible:
+                  ${Math.round(Math.max(0, lineAvailable) * ufValue).toLocaleString("es-CL")}
+                </p>
                 <p className="text-xs mt-1">Active la opción de múltiples líneas para seleccionar otras.</p>
               </div>
             )}

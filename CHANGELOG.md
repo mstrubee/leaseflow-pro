@@ -2,6 +2,10 @@
 
 ## [Unreleased] — rama `migration`
 
+### Montos de las líneas en las solicitudes de OC (2026-12-31)
+- Usan el monto que muestra el presupuesto (no el guardado) y muestran "Autorizado" y "Disponible" por separado.
+- El detalle de línea muestra lo que cada solicitud realmente reserva (las antiguas aparecían en $0).
+
 ### Elegir el año del presupuesto al crear una solicitud (2026-12-31)
 - "Nueva Solicitud de OC" (desde Órdenes de Compra y desde la ficha del contrato) y "Nueva OC" de Órdenes de Compra
   tienen el selector "Año del presupuesto". Antes solo se podía cambiar con el filtro "Año" de la pantalla de atrás.

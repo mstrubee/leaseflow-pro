@@ -522,7 +522,7 @@ export const CentralizedOrderCreator = ({
                 <input type="checkbox" checked={isSelected} readOnly tabIndex={-1} className="h-4 w-4 pointer-events-none" />
                 <span className="flex-1 truncate">{line.name}</span>
                 <span className="text-xs text-muted-foreground whitespace-nowrap">
-                  (Disp: {formatCLP(available * ufValue)})
+                  (Autorizado: {formatCLP(line.amount_uf * ufValue)} · Disponible: {formatCLP(Math.max(0, available) * ufValue)})
                 </span>
               </div>
             );
