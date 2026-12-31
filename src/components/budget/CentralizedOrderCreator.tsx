@@ -1,6 +1,8 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { SENT_TO_AUTHORIZATION_MESSAGE, isAwaitingAuthorization } from "@/lib/ocRequestAuthorization";
+import { otherYearNotice } from "@/lib/budgetYearOptions";
+import { BudgetYearSelect } from "./BudgetYearSelect";
 import { enrichShareData } from "@/lib/shareDataEnrich";
 import { loadAllContractCebes } from "@/lib/contractCebe";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
@@ -275,7 +277,7 @@ export const CentralizedOrderCreator = ({
   open,
   onOpenChange,
   mode,
-  year,
+  year: pageYear,
   ufValue,
   onSuccess
 }: CentralizedOrderCreatorProps) => {
@@ -287,6 +289,10 @@ export const CentralizedOrderCreator = ({
   // CAPEX (OCRequestDialog.tsx). El modo "order" (Orden de Compra directa)
   // mantiene su propio orden de siempre (Datos → Contratos → Pagos).
   const [activeTab, setActiveTab] = useState(mode === "request" ? "contracts" : "basic");
+  // Año del presupuesto: parte en el de la pantalla y se puede cambiar dentro del formulario.
+  const [year, setYear] = useState(pageYear);
+  const yearRef = useRef(pageYear);
+  yearRef.current = year;
   const [loading, setLoading] = useState(false);
   const [shareData, setShareData] = useState<OCRequestShareData | null>(null);
   const [shareRequestId, setShareRequestId] = useState<string | undefined>(undefined);
@@ -367,6 +373,10 @@ export const CentralizedOrderCreator = ({
     }
   }, [open, year]);
 
+  useEffect(() => {
+    if (!open) setYear(pageYear);
+  }, [open, pageYear]);
+
   // Libera el blob URL de previsualización del presupuesto al desmontar.
   useEffect(() => {
     return () => {
@@ -394,6 +404,8 @@ export const CentralizedOrderCreator = ({
           .is("deleted_at", null);
         lines = buildHierarchicalCapexLines(linesData || []);
       }
+      // Si se cambió el año mientras cargaba, estas líneas ya no corresponden.
+      if (yearRef.current !== year) return;
       setCapexBudgetIdByContract(prev => ({ ...prev, [contractId]: budgetIds[0] || null }));
       setCapexLinesByContract(prev => ({ ...prev, [contractId]: lines }));
       if (lines.length > 0) {
@@ -413,6 +425,17 @@ export const CentralizedOrderCreator = ({
       : (singleContractId ? [singleContractId] : []);
     ids.forEach(id => loadCapexLinesForContract(id));
   }, [budgetType, isMultiContract, singleContractId, contractAllocations, loadCapexLinesForContract]);
+
+  // Las líneas y categorías elegidas pertenecen a un año: al cambiarlo se vuelven a elegir.
+  const changeYear = (nextYear: number) => {
+    setYear(nextYear);
+    setCapexLinesByContract({});
+    setCapexBudgetIdByContract({});
+    setCapexLineSelections({});
+    setCapexLineUsage({});
+    setCapexLineSearch({});
+    setSelectedCategoryId("");
+  };
 
   const toggleCapexLine = (contractId: string, line: CapexBudgetLine) => {
     const contractLines = capexLinesByContract[contractId] || [];
@@ -545,6 +568,7 @@ export const CentralizedOrderCreator = ({
         amount_clp: m.amount_clp || 0,
         year: m.year
       }));
+      if (yearRef.current !== year) return;
       setOpexMasterLines(processedMaster);
     } catch (error) {
       console.error("Error loading data:", error);
@@ -1105,13 +1129,13 @@ export const CentralizedOrderCreator = ({
         }
 
         if (isAwaitingAuthorization(requestData)) {
-          toast({ title: "Solicitud enviada a autorización", description: SENT_TO_AUTHORIZATION_MESSAGE });
+          toast({ title: "Solicitud enviada a autorización", description: `${SENT_TO_AUTHORIZATION_MESSAGE}${otherYearNotice(year, pageYear)}` });
           onSuccess();
           handleClose();
           return;
         }
 
-        toast({ title: "Solicitud creada", description: "Solicitud creada exitosamente" });
+        toast({ title: "Solicitud creada", description: `Solicitud creada exitosamente.${otherYearNotice(year, pageYear)}` });
 
         let supplierRut: string | null = null;
         if (formData.supplier_id) {
@@ -1302,7 +1326,7 @@ export const CentralizedOrderCreator = ({
             }
           }
           
-          toast({ title: "Orden creada", description: `OC ${orderNumber} creada para ${contractAllocations.length} contratos` });
+          toast({ title: "Orden creada", description: `OC ${orderNumber} creada para ${contractAllocations.length} contratos.${otherYearNotice(year, pageYear)}` });
         } else {
           // Single contract: Create one PO
           // For single contract, backup file to repository after upload
@@ -1387,7 +1411,7 @@ export const CentralizedOrderCreator = ({
               .in("id", singleFormIds);
           }
           
-          toast({ title: "Orden creada", description: `OC ${orderNumber} creada exitosamente` });
+          toast({ title: "Orden creada", description: `OC ${orderNumber} creada exitosamente.${otherYearNotice(year, pageYear)}` });
         }
       }
       
@@ -1453,6 +1477,7 @@ export const CentralizedOrderCreator = ({
           <DialogDescription>
             Crear {mode === "request" ? "solicitud" : "orden"} centralizada con asignación a contratos
           </DialogDescription>
+          <BudgetYearSelect value={year} pageYear={pageYear} onChange={changeYear} disabled={loadingData || loading} />
         </DialogHeader>
         
         {loadingData ? (

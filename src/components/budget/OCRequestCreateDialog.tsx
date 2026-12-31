@@ -5,6 +5,8 @@ import { scaleLineAmounts } from "@/lib/ocRequestLines";
 import { loadCapexLineUsage } from "./CentralizedOrderCreator";
 import { capexBudgetOfLines } from "@/lib/capexBudgetOfLines";
 import { SENT_TO_AUTHORIZATION_MESSAGE, isAwaitingAuthorization } from "@/lib/ocRequestAuthorization";
+import { otherYearNotice } from "@/lib/budgetYearOptions";
+import { BudgetYearSelect } from "./BudgetYearSelect";
 import { enrichShareData } from "@/lib/shareDataEnrich";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -92,7 +94,7 @@ export const OCRequestCreateDialog = forwardRef<OCRequestCreateDialogHandle, OCR
   contractId,
   contractName = "",
   contractCebe = null,
-  year,
+  year: pageYear,
   ufValue,
   formatUF,
   formatCLP,
@@ -107,6 +109,8 @@ export const OCRequestCreateDialog = forwardRef<OCRequestCreateDialogHandle, OCR
   // New request dialog state
   const [showNewRequestDialog, setShowNewRequestDialog] = useState(false);
   const [newRequestTab, setNewRequestTab] = useState("basic");
+  // Año del presupuesto: parte en el de la pantalla y se puede cambiar dentro del formulario.
+  const [year, setYear] = useState(pageYear);
   const [budgetType, setBudgetType] = useState<"capex" | "opex">("capex");
   const [availableBudgets, setAvailableBudgets] = useState<{ id: string; type: string; hasLines: boolean }[]>([]);
   const [selectedBudgetId, setSelectedBudgetId] = useState("");
@@ -164,6 +168,21 @@ export const OCRequestCreateDialog = forwardRef<OCRequestCreateDialogHandle, OCR
     setLinesLocked(false);
     setPendingPrefillDist(null);
     dist.reset();
+    setYear(pageYear);
+    await loadBudgets(pageYear);
+  };
+
+  /** Las líneas pertenecen a un año: al cambiarlo se vuelven a cargar y a elegir. */
+  const changeYear = async (nextYear: number) => {
+    setYear(nextYear);
+    setSelectedLines([]);
+    setSelectedBudgetId("");
+    setBudgetType("capex");
+    setNewRequestTab("basic");
+    await loadBudgets(nextYear);
+  };
+
+  const loadBudgets = async (year: number) => {
     setLoadingBudgets(true);
 
     try {
@@ -269,6 +288,7 @@ export const OCRequestCreateDialog = forwardRef<OCRequestCreateDialogHandle, OCR
           ]);
           setBudgetType("capex");
           setSelectedBudgetId(source.budgetId);
+          setYear(source.year);
         }
       } catch (error) {
         console.error("Error loading the requirement budget:", error);
@@ -558,9 +578,10 @@ export const OCRequestCreateDialog = forwardRef<OCRequestCreateDialogHandle, OCR
       }
 
       const awaitingAuthorization = isAwaitingAuthorization(requestData);
+      const yearNotice = otherYearNotice(capexSource?.year ?? year, pageYear);
       toast(awaitingAuthorization
-        ? { title: "Solicitud enviada a autorización", description: SENT_TO_AUTHORIZATION_MESSAGE }
-        : { title: "Solicitud creada", description: "Solicitud creada exitosamente" });
+        ? { title: "Solicitud enviada a autorización", description: `${SENT_TO_AUTHORIZATION_MESSAGE}${yearNotice}` }
+        : { title: "Solicitud creada", description: `Solicitud creada exitosamente.${yearNotice}` });
       setShowNewRequestDialog(false);
       setPrefillFile({ url: null, name: null, storagePath: null });
       setConversionQuotationNumber(null);
@@ -689,6 +710,7 @@ export const OCRequestCreateDialog = forwardRef<OCRequestCreateDialogHandle, OCR
             <DialogDescription>
               Crear solicitud para el año {year}
             </DialogDescription>
+            <BudgetYearSelect value={year} pageYear={pageYear} onChange={changeYear} disabled={linesLocked || loadingBudgets || creatingRequest} />
           </DialogHeader>
 
           {loadingBudgets ? (
