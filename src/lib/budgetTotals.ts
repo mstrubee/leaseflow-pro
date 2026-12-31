@@ -182,3 +182,17 @@ export async function loadLeafLineLiveAmountsUf(budgetIds: string[], ufValue: nu
   });
   return out;
 }
+
+/**
+ * Las líneas con `amount_uf` reemplazado por el monto en vivo. Las pantallas de solicitud y OC deben
+ * usarlo: el guardado queda distinto del que muestra el presupuesto en líneas en pesos (se guardó
+ * con la UF de otro día, o en pesos), con precio de plantilla o "%".
+ */
+export async function withLiveLineAmounts<T extends { id: string; amount_uf: number; budget_id: string }>(
+  lines: T[],
+  ufValue: number,
+): Promise<T[]> {
+  const budgetIds = [...new Set(lines.map((l) => l.budget_id).filter(Boolean))];
+  const live = await loadLeafLineLiveAmountsUf(budgetIds, ufValue);
+  return lines.map((l) => ({ ...l, amount_uf: live.get(l.id) ?? l.amount_uf }));
+}

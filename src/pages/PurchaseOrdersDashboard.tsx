@@ -121,7 +121,7 @@ import { buildPrefillDraftFromGroup } from "@/lib/ocRequiredDraft";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn, formatCLP } from "@/lib/utils";
 import { backupOCFileToRepository, uploadFileToMultipleContracts } from "@/lib/repositoryBackup";
-import { loadBudgetTotals, loadLeafLineLiveAmountsUf } from "@/lib/budgetTotals";
+import { loadBudgetTotals, loadLeafLineLiveAmountsUf, withLiveLineAmounts } from "@/lib/budgetTotals";
 import { rejectAuthorizationRequest, clearLineRejections } from "@/lib/budgetLineRejection";
 import { LineObservationDialog, RejectAuthorizationDialog } from "@/components/budget/LineRejectionDialogs";
 import { FolderDestinationPicker } from "@/components/budget/FolderDestinationPicker";
@@ -2513,7 +2513,7 @@ const PurchaseOrdersDashboard = () => {
           .select("id, name, amount_uf, budget_id, parent_id, display_order, status")
           .in("budget_id", budgetIds)
           .is("deleted_at", null);
-        lines = buildHierarchicalCapexLines(linesData || []);
+        lines = buildHierarchicalCapexLines(await withLiveLineAmounts(linesData || [], ufValue));
       }
       setEditCapexBudgetIdByContract(prev => ({ ...prev, [contractId]: budgetIds[0] || null }));
       setEditCapexLinesByContract(prev => ({ ...prev, [contractId]: lines }));
