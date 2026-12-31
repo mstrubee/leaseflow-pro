@@ -112,6 +112,8 @@ export const OCRequestDialog = ({
     supplier_name: null as string | null
   });
   const [selectedLines, setSelectedLines] = useState<SelectedLine[]>([]);
+  // La línea desde la que se creó la solicitud va primero (es la principal en el PDF y el correo).
+  const chosenLines = [...selectedLines].sort((a, b) => Number(b.lineId === budgetLineId) - Number(a.lineId === budgetLineId));
   const [useMultipleLines, setUseMultipleLines] = useState(false);
   const [paymentPlan, setPaymentPlan] = useState<PaymentPlanRow[]>([]);
   // Presupuesto/cotización adjuntado -- obligatorio para poder crear la
@@ -287,7 +289,7 @@ export const OCRequestDialog = ({
     // Get line names for the request number
     let lineNamesForNumber: string[] = [];
     if (useMultipleLines) {
-      const validLines = selectedLines.filter(l => l.lineId);
+      const validLines = chosenLines.filter(l => l.lineId);
       if (validLines.length === 0) {
         toast({ variant: "destructive", title: "Error", description: "Seleccione al menos una línea de presupuesto" });
         return false;
@@ -361,7 +363,7 @@ export const OCRequestDialog = ({
 
       // Build line_name for display - include all line names
       const displayLineName = useMultipleLines
-        ? selectedLines.filter(l => l.amount > 0).map(l => l.lineName).join(' + ')
+        ? chosenLines.filter(l => l.amount > 0).map(l => l.lineName).join(' + ')
         : lineName;
 
       // Create the OC request
@@ -493,7 +495,7 @@ export const OCRequestDialog = ({
         cebeDistribution: cebeMixed ? toShareRows(dist.rows, (id) => cebes.find((c) => c.id === id)?.label ?? "CEBE", amountClp) : null,
         description: form.description,
         lines: useMultipleLines
-          ? selectedLines.filter((l) => l.amount > 0).map((l) => ({
+          ? chosenLines.filter((l) => l.amount > 0).map((l) => ({
               lineId: l.lineId,
               lineName: l.lineName,
               amountClp: Math.round(l.amount * ufValue),
