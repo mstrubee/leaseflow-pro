@@ -68,6 +68,8 @@ interface ShareOCRequestDialogProps {
    * reversar y, solo cuando el documento ya salió (descargado o enviado), lo registra.
    */
   onIssue?: () => Promise<void>;
+  /** Tras preparar el correo: para cerrar además la ventana desde la que se compartió. */
+  onSent?: () => void;
 }
 
 /** Qué pidió hacer el usuario; en "Solicitar OC" espera la confirmación. */
@@ -85,7 +87,7 @@ type ShareAction = "direct" | "picker" | "email";
  */
 type MigoChoice = "con" | "sin" | null;
 
-export function ShareOCRequestDialog({ open, onOpenChange, data, requireMigoChoice = true, requestId, onIssue }: ShareOCRequestDialogProps) {
+export function ShareOCRequestDialog({ open, onOpenChange, data, requireMigoChoice = true, requestId, onIssue, onSent }: ShareOCRequestDialogProps) {
   const [recipientEmail, setRecipientEmail] = useState(OC_REQUEST_EMAIL_TO);
   const [confirmAction, setConfirmAction] = useState<ShareAction | null>(null);
   const [sending, setSending] = useState(false);
@@ -266,6 +268,7 @@ export function ShareOCRequestDialog({ open, onOpenChange, data, requireMigoChoi
       }
       await registerIssue();
       onOpenChange(false);
+      onSent?.();
     } catch (err: any) {
       console.error("Error al preparar el correo de la Solicitud de OC:", err);
       toast.error(`No se pudo preparar el correo: ${err?.message ?? "error"}. Usa «Descargar» y adjunta los archivos a mano.`);

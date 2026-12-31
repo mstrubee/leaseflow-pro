@@ -6,6 +6,7 @@
 - Descarga un correo (.eml) para OC@gplanet.cl con asunto, mensaje y firma del usuario, y la Solicitud de OC y el
   presupuesto como adjuntos separados. Se abre y se envía desde Outlook. Reemplaza el envío desde el servidor.
 - El asunto lleva la línea y el local; el mensaje menciona el local y su CEBE.
+- Después de enviar se cierra el cuadro, y también la ventana de la solicitud si se compartió desde ella.
 
 ### Al crear una solicitud desde la línea (2026-12-31)
 - El presupuesto se recarga y muestra el estado "OC Solicitada" y el nuevo disponible.
