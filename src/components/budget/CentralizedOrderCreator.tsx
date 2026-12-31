@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { SENT_TO_AUTHORIZATION_MESSAGE, isAwaitingAuthorization } from "@/lib/ocRequestAuthorization";
 import { otherYearNotice } from "@/lib/budgetYearOptions";
+import { withLiveLineAmounts } from "@/lib/budgetTotals";
 import { BudgetYearSelect } from "./BudgetYearSelect";
 import { enrichShareData } from "@/lib/shareDataEnrich";
 import { loadAllContractCebes } from "@/lib/contractCebe";
@@ -158,7 +159,11 @@ export function buildHierarchicalCapexLines(lines: Omit<CapexBudgetLine, "depth"
 // excludeOrderIds: the OC being edited, so it doesn't count against itself.
 // Las Solicitudes de OC pendientes también reservan monto. Lanza si falla: con un
 // consumo incompleto se permitiría imputar de más.
-export async function loadCapexLineUsage(lineIds: string[], excludeOrderIds: string[] = []): Promise<Record<string, number>> {
+export async function loadCapexLineUsage(
+  lineIds: string[],
+  excludeOrderIds: string[] = [],
+  excludeRequestId?: string | null,
+): Promise<Record<string, number>> {
   const usage: Record<string, number> = {};
   if (lineIds.length === 0) return usage;
   const excluded = new Set(excludeOrderIds);
@@ -197,7 +202,7 @@ export async function loadCapexLineUsage(lineIds: string[], excludeOrderIds: str
     if (excluded.has(o.id) || assocOrderIdSet.has(o.id) || !o.budget_line_id) return;
     usage[o.budget_line_id] = (usage[o.budget_line_id] || 0) + (o.amount_uf || 0);
   });
-  const requested = await loadPendingRequestUsage(lineIds);
+  const requested = await loadPendingRequestUsage(lineIds, excludeRequestId);
   Object.entries(requested).forEach(([lineId, uf]) => {
     usage[lineId] = (usage[lineId] || 0) + uf;
   });
@@ -402,20 +407,21 @@ export const CentralizedOrderCreator = ({
           .select("id, name, amount_uf, budget_id, parent_id, display_order, status")
           .in("budget_id", budgetIds)
           .is("deleted_at", null);
-        lines = buildHierarchicalCapexLines(linesData || []);
+        lines = buildHierarchicalCapexLines(await withLiveLineAmounts(linesData || [], ufValue));
       }
+      // El consumo se carga ANTES de mostrar las líneas: si no, por un momento se ve como
+      // disponible el monto completo y luego baja.
+      const usage = lines.length > 0 ? await loadCapexLineUsage(lines.map(l => l.id)) : {};
       // Si se cambió el año mientras cargaba, estas líneas ya no corresponden.
       if (yearRef.current !== year) return;
+      setCapexLineUsage(prev => ({ ...prev, ...usage }));
       setCapexBudgetIdByContract(prev => ({ ...prev, [contractId]: budgetIds[0] || null }));
       setCapexLinesByContract(prev => ({ ...prev, [contractId]: lines }));
-      if (lines.length > 0) {
-        const usage = await loadCapexLineUsage(lines.map(l => l.id));
-        setCapexLineUsage(prev => ({ ...prev, ...usage }));
-      }
     } catch (error) {
       console.error("Error loading CAPEX budget lines:", error);
+      toast({ title: "Error", description: "No se pudieron cargar las líneas CAPEX. Vuelve a elegir el contrato.", variant: "destructive" });
     }
-  }, [year, capexLinesByContract]);
+  }, [year, ufValue, capexLinesByContract]);
 
   // Load CAPEX lines for every contract involved when budget type is CAPEX
   useEffect(() => {

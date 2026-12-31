@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import { loadPendingRequestUsage } from "@/lib/ocRequestUsage";
+import { loadCapexLineUsage } from "./CentralizedOrderCreator";
+import { withLiveLineAmounts } from "@/lib/budgetTotals";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
@@ -171,13 +172,14 @@ export const MultipleLinesSelector = ({
       // silently drop them from the tree. Authorization is enforced in renderLine.
       const { data, error } = await supabase
         .from("budget_lines")
-        .select("id, name, parent_id, amount_uf, status")
+        .select("id, name, parent_id, budget_id, amount_uf, status")
         .eq("budget_id", budgetId)
+        .is("deleted_at", null)
         .order("display_order");
 
       if (error) throw error;
 
-      const flatLines = (data || []) as BudgetLine[];
+      const flatLines = (await withLiveLineAmounts(data || [], ufValue ?? 0)) as BudgetLine[];
       setLines(buildTree(flatLines));
       setLoading(false); // show lines immediately, before amounts load
 
@@ -186,23 +188,14 @@ export const MultipleLinesSelector = ({
       const leafLines = flatLines.filter(l => !parentIdSet.has(l.id) && l.status === "autorizado");
       if (leafLines.length === 0) return;
 
-      const leafIds = leafLines.map(l => l.id);
-      const [ocsResult, requested] = await Promise.all([
-        supabase
-          .from("purchase_orders")
-          .select("amount_uf, budget_line_id")
-          .in("budget_line_id", leafIds)
-          .is("deleted_at", null),
-        loadPendingRequestUsage(leafIds, excludeRequestId)
-      ]);
+      // Mismo consumo que valida el guardado: OC (incluidas las de varias líneas) y solicitudes pendientes.
+      const usage = await loadCapexLineUsage(leafLines.map(l => l.id), [], excludeRequestId);
 
       const available: Record<string, number> = {};
       for (const line of leafLines) {
-        const usedByOC = (ocsResult.data || [])
-          .filter(oc => oc.budget_line_id === line.id)
-          .reduce((sum, oc) => sum + oc.amount_uf, 0);
-        const usedByRequests = requested[line.id] || 0;
-        available[line.id] = Math.max(0, Math.round((line.amount_uf - usedByOC - usedByRequests) * 10000) / 10000);
+        const left = line.amount_uf - (usage[line.id] || 0);
+        // Sin redondear (desviaría los pesos); un resto ínfimo de UF es una línea ya consumida.
+        available[line.id] = left < 0.001 ? 0 : left;
       }
       setAvailableAmounts(available);
     } catch (error) {
@@ -322,7 +315,7 @@ export const MultipleLinesSelector = ({
       const remaining = maxTotal !== undefined
         ? Math.max(0, maxTotal - selectedLines.reduce((sum, sl) => sum + sl.amount, 0))
         : Infinity;
-      const amount = Math.round(Math.min(maxAmount, remaining) * 10000) / 10000;
+      const amount = Math.min(maxAmount, remaining);
       onSelectionChange([
         ...selectedLines,
         { lineId: line.id, lineName: line.name, amount, maxAmount }

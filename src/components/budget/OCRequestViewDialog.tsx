@@ -1,4 +1,5 @@
 import { Fragment, useState, useEffect, useRef } from "react";
+import { withLiveLineAmounts } from "@/lib/budgetTotals";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { loadPendingRequestUsage, loadRequestLineIds, trySyncBudgetLineRequestStatus } from "@/lib/ocRequestUsage";
@@ -356,12 +357,12 @@ export const OCRequestViewDialog = ({
 
       if (assignedLineIds.length > 0) {
         const [{ data: lineRows }, { data: poRows }, requested] = await Promise.all([
-          supabase.from("budget_lines").select("id, amount_uf").in("id", assignedLineIds),
+          supabase.from("budget_lines").select("id, amount_uf, budget_id").in("id", assignedLineIds),
           supabase.from("purchase_orders").select("amount_uf, budget_line_id").in("budget_line_id", assignedLineIds).is("deleted_at", null),
           loadPendingRequestUsage(assignedLineIds, requestId),
         ]);
         let ceiling = 0;
-        for (const line of lineRows || []) {
+        for (const line of await withLiveLineAmounts(lineRows || [], ufValue)) {
           const usedByOC = (poRows || []).filter(p => p.budget_line_id === line.id).reduce((s, p) => s + p.amount_uf, 0);
           const usedByOtherRequests = requested[line.id] || 0;
           ceiling += Math.max(0, line.amount_uf - usedByOC - usedByOtherRequests);

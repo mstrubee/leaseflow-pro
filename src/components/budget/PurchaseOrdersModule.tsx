@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { withLiveLineAmounts } from "@/lib/budgetTotals";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -414,7 +415,7 @@ export const PurchaseOrdersModule = ({
 
         if (linesError) throw linesError;
 
-        setBudgetLines(linesData || []);
+        setBudgetLines(await withLiveLineAmounts(linesData || [], ufValue));
       } else {
         setBudgetLines([]);
       }

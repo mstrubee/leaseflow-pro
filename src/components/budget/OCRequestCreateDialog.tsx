@@ -6,6 +6,7 @@ import { loadCapexLineUsage } from "./CentralizedOrderCreator";
 import { capexBudgetOfLines } from "@/lib/capexBudgetOfLines";
 import { SENT_TO_AUTHORIZATION_MESSAGE, isAwaitingAuthorization } from "@/lib/ocRequestAuthorization";
 import { otherYearNotice } from "@/lib/budgetYearOptions";
+import { withLiveLineAmounts } from "@/lib/budgetTotals";
 import { BudgetYearSelect } from "./BudgetYearSelect";
 import { enrichShareData } from "@/lib/shareDataEnrich";
 import { Button } from "@/components/ui/button";
@@ -433,11 +434,12 @@ export const OCRequestCreateDialog = forwardRef<OCRequestCreateDialogHandle, OCR
       if (budgetType === "capex" && !linesLocked) {
         const lineIds = validLines.map(l => l.lineId);
         const [{ data: lineRows, error: linesError }, usage] = await Promise.all([
-          supabase.from("budget_lines").select("id, amount_uf").in("id", lineIds),
+          supabase.from("budget_lines").select("id, amount_uf, budget_id").in("id", lineIds),
           loadCapexLineUsage(lineIds),
         ]);
         if (linesError) throw linesError;
-        const availableByLine = new Map((lineRows || []).map(l => [l.id, Math.max(0, l.amount_uf - (usage[l.id] || 0))]));
+        const liveRows = await withLiveLineAmounts(lineRows || [], ufValue);
+        const availableByLine = new Map(liveRows.map(l => [l.id, Math.max(0, l.amount_uf - (usage[l.id] || 0))]));
         const available = [...availableByLine.values()].reduce((sum, v) => sum + v, 0);
         if (totalAmountUf > available + 0.01) {
           toast({

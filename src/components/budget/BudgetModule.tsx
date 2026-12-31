@@ -1640,7 +1640,10 @@ export const BudgetModule = ({ contractId, serviceContractId, contractName = "",
     };
     
     const budgetLine = findLine(lines);
-    const lineAmount = budgetLine?.amount_uf || 0;
+    // Monto en vivo (el que muestra el presupuesto), no el amount_uf guardado.
+    const lineAmount = budgetLine
+      ? calculateLineLiveAmount(budgetLine, new Map(flattenLines(lines).map((l) => [l.id, l])), templatePricesMap, ufValue)
+      : 0;
     setOcRequestLineBudget(lineAmount);
     setOcRequestLineSupplierId(budgetLine?.supplier_id ?? null);
     setOcRequestLineSupplierName(budgetLine?.supplier_name ?? null);
