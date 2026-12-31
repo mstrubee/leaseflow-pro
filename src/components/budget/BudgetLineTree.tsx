@@ -164,10 +164,18 @@ const STATUS_BADGE_CLASS: Record<BudgetLine["status"], string> = {
 };
 
 const ProgressStatusBadge = ({ lineId, currentStatusId, readOnly, isParent, lineStatus, onOcRequired, onEditOcRequired, onCotizado }: { lineId: string; currentStatusId?: string | null; readOnly?: boolean; isParent?: boolean; lineStatus?: BudgetLine["status"]; onOcRequired?: (lineId: string, newStatusId: string, fromCotizadoStatusId?: string) => void; onEditOcRequired?: (lineId: string) => void; onCotizado?: (lineId: string, newStatusId: string) => void }) => {
-  const { statuses, reload } = useBudgetProgressStatuses();
+  const { statuses, loading: statusesLoading, reload } = useBudgetProgressStatuses();
   const [open, setOpen] = useState(false);
   const [localId, setLocalId] = useState<string | null>(currentStatusId ?? null);
   useEffect(() => { setLocalId(currentStatusId ?? null); }, [currentStatusId]);
+  // La línea puede llegar con un estado creado después de cargar la lista (p. ej. el primer "OC Solicitada").
+  const reloadedForRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!localId || statusesLoading || reloadedForRef.current === localId) return;
+    if (statuses.some(s => s.id === localId)) return;
+    reloadedForRef.current = localId;
+    reload();
+  }, [localId, statuses, statusesLoading, reload]);
 
   if (isParent) return null;
   const current = statuses.find(s => s.id === localId);

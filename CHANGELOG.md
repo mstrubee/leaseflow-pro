@@ -2,6 +2,11 @@
 
 ## [Unreleased] — rama `migration`
 
+### Al crear una solicitud desde la línea (2026-12-31)
+- El presupuesto se recarga y muestra el estado "OC Solicitada" y el nuevo disponible.
+- La descarga viene en ZIP con la cotización.
+- El detalle de línea lista las cotizaciones adjuntas a sus solicitudes.
+
 ### Montos de las líneas en las solicitudes de OC (2026-12-31)
 - Usan el monto que muestra el presupuesto (no el guardado) y muestran "Autorizado" y "Disponible" por separado.
 - El detalle de línea muestra lo que cada solicitud realmente reserva (las antiguas aparecían en $0).

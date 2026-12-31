@@ -409,9 +409,16 @@ export const OCRequestDialog = ({
 
       // Las líneas quedan en "OC Solicitada".
       if (requestData) {
-        await trySyncBudgetLineRequestStatus(
+        const marked = await trySyncBudgetLineRequestStatus(
           useMultipleLines ? selectedLines.filter(l => l.amount > 0).map(l => l.lineId) : [budgetLineId],
         );
+        if (!marked) {
+          toast({
+            variant: "destructive",
+            title: "Solicitud creada sin cambio de estado",
+            description: "No se pudo marcar las líneas como \"OC Solicitada\". El monto sí quedó reservado.",
+          });
+        }
       }
 
       // Create payment plan entries - if no plan defined, create single payment entry
@@ -496,6 +503,12 @@ export const OCRequestDialog = ({
         payments: resolvedPayments,
         supplierName: form.supplier_name,
         supplierRut,
+        // Sin esto la descarga traía solo el PDF, sin el ZIP con la cotización.
+        quotation: {
+          fileName: quoteFile.name,
+          storagePath: upload.storagePath ?? null,
+          driveUrl: upload.driveUrl,
+        },
         sequenceNumber: requestData?.sequence_number,
         requestId: requestData?.id,
         verificationCode: (requestData as any)?.verification_code,

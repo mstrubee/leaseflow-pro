@@ -1,6 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { buildShareLines, reconcileShareLines, OCRequestShareData, OCRequestShareLine } from "@/lib/ocRequestShare";
-import { extractStoragePath } from "@/lib/storageUtils";
+import { quotationRefFrom } from "@/lib/ocRequestQuotation";
 import { loadOCRequestLineAllocations } from "@/lib/ocRequestLines";
 import { loadContractCebes, loadContractCebeEntriesFor } from "@/lib/contractCebe";
 import { loadDistribution } from "@/lib/cebeDistributionStore";
@@ -131,7 +131,6 @@ export async function loadOCRequestShareData(
   // Sin esto el diálogo de compartir recibía `quotation` vacío y, tras "Guardar
   // Cambios", ofrecía solo el PDF en vez del ZIP con la cotización.
   const quotationUrl = request.quotation_url;
-  const quotationIsStorage = !!quotationUrl && !!extractStoragePath(quotationUrl);
 
   // Local mixto: distribución por CEBE de la solicitud, para mostrarla en el PDF.
   let cebeDistribution: OCRequestShareData["cebeDistribution"] = null;
@@ -177,13 +176,7 @@ export async function loadOCRequestShareData(
     migoChoice: request.migo_choice,
     requestId,
     verificationCode: request.verification_code,
-    quotation: quotationUrl
-      ? {
-          fileName: request.quotation_file_name,
-          storagePath: quotationIsStorage ? quotationUrl : null,
-          driveUrl: quotationIsStorage ? null : quotationUrl,
-        }
-      : null,
+    quotation: quotationUrl ? quotationRefFrom(quotationUrl, request.quotation_file_name) : null,
   };
 
   // Monto autorizado de cada línea (Control de Presupuesto) y CEBE por empresa.
